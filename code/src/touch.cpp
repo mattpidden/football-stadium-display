@@ -4,6 +4,7 @@
 
 namespace {
 TFT_eSPI* gTft = nullptr;
+int calRotation = 1;  // rotation the saved calibration was taken in
 bool wasDown = false;
 uint32_t lastDownMs = 0;
 constexpr uint16_t PRESS_Z = 600;  // XPT2046 pressure threshold
@@ -21,7 +22,9 @@ void touchCalibrate(TFT_eSPI& tft) {
   Preferences prefs;
   prefs.begin("touch", false);
   prefs.putBytes("cal", cal, sizeof(cal));
+  prefs.putInt("rot", tft.getRotation());
   prefs.end();
+  calRotation = tft.getRotation();
 
   // Wait for the finger to lift so the last tap doesn't hit the next screen.
   while (tft.getTouchRawZ() > PRESS_Z) delay(10);
@@ -37,6 +40,7 @@ void touchBegin(TFT_eSPI& tft) {
   if (prefs.begin("touch", true)) {
     if (prefs.getBytesLength("cal") == sizeof(cal)) {
       prefs.getBytes("cal", cal, sizeof(cal));
+      calRotation = prefs.getInt("rot", 1);  // older saves were taken at rotation 1
       have = true;
     }
     prefs.end();
@@ -58,6 +62,11 @@ bool touchTapped(TouchPoint& p) {
     lastDownMs = now;
     if (!wasDown) {
       wasDown = true;
+      // Screen flipped 180 since calibrating: mirror both axes.
+      if (gTft->getRotation() != calRotation) {
+        x = gTft->width() - 1 - x;
+        y = gTft->height() - 1 - y;
+      }
       p = {(int16_t)x, (int16_t)y};
       return true;
     }

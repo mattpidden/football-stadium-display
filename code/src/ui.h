@@ -20,7 +20,15 @@ constexpr uint16_t danger     = rgb(210, 60, 60);
 constexpr uint16_t key        = rgb(58, 68, 88);
 constexpr uint16_t keySpecial = rgb(38, 46, 62);
 constexpr uint16_t keyPressed = rgb(120, 135, 160);
+// Card background. Logos are alpha-blended onto exactly this colour when cached.
+constexpr uint8_t cardR = 24, cardG = 32, cardB = 46;
+constexpr uint16_t card       = rgb(cardR, cardG, cardB);
+constexpr uint16_t live       = rgb(225, 45, 45);
+constexpr uint16_t gold       = rgb(214, 170, 50);
 }  // namespace col
+
+// "e31837" -> RGB565
+uint16_t hex565(const char* hex, uint16_t fallback);
 
 struct Rect {
   int16_t x, y, w, h;
@@ -31,11 +39,15 @@ struct Rect {
 
 void drawButton(TFT_eSPI& tft, const Rect& r, const char* label, uint16_t fill,
                 uint16_t fg = col::text, uint8_t font = 2);
-void drawHeader(TFT_eSPI& tft, const char* title);
+// Top bar. With backLabel, a Back/Done button sits at the left (BACK_BTN).
+extern const Rect BACK_BTN;
+void drawHeader(TFT_eSPI& tft, const char* title, const char* backLabel = nullptr);
 void drawCentered(TFT_eSPI& tft, const String& s, int16_t y, uint8_t font,
                   uint16_t fg, uint16_t bg);
 // Shorten text with ".." so it fits in maxW pixels.
 String fitText(TFT_eSPI& tft, const String& s, int16_t maxW, uint8_t font);
+// Full-screen "please wait" text.
+void showLoading(TFT_eSPI& tft, const String& text);
 // Full-screen message with an OK button; blocks until OK is tapped.
 void showMessage(TFT_eSPI& tft, const char* title, const String& body,
                  uint16_t titleColor);

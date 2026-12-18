@@ -1,0 +1,93 @@
+#include "favs.h"
+
+#include <Preferences.h>
+
+namespace {
+constexpr uint8_t FAVS_VERSION = 1;  // bump if the Fav layout changes
+struct Stored {
+  uint8_t version;
+  Favs favs;
+};
+}  // namespace
+
+const TzOption TIMEZONES[] = {
+    {"US Eastern", "EST5EDT,M3.2.0,M11.1.0"},
+    {"US Central", "CST6CDT,M3.2.0,M11.1.0"},
+    {"US Mountain", "MST7MDT,M3.2.0,M11.1.0"},
+    {"Arizona", "MST7"},
+    {"US Pacific", "PST8PDT,M3.2.0,M11.1.0"},
+    {"Alaska", "AKST9AKDT,M3.2.0,M11.1.0"},
+    {"Hawaii", "HST10"},
+    {"UK & Ireland", "GMT0BST,M3.5.0/1,M10.5.0"},
+    {"Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"},
+    {"UTC", "UTC0"},
+};
+const int TIMEZONE_COUNT = sizeof(TIMEZONES) / sizeof(TIMEZONES[0]);
+
+bool Favs::contains(FavKind k, const char* id) const {
+  for (int i = 0; i < count; i++) {
+    if (items[i].kind == k && strcmp(items[i].id, id) == 0) return true;
+  }
+  return false;
+}
+
+bool Favs::add(FavKind k, const char* id, const char* abbr, const char* name) {
+  if (count >= MAX_FAVS || contains(k, id)) return false;
+  Fav& f = items[count++];
+  f.kind = k;
+  strlcpy(f.id, id, sizeof(f.id));
+  strlcpy(f.abbr, abbr, sizeof(f.abbr));
+  strlcpy(f.name, name, sizeof(f.name));
+  return true;
+}
+
+bool loadFavs(Favs& f) {
+  Preferences prefs;
+  if (!prefs.begin("app", true)) return false;
+  Stored s;
+  bool ok = prefs.getBytesLength("favs") == sizeof(s) &&
+            prefs.getBytes("favs", &s, sizeof(s)) == sizeof(s) &&
+            s.version == FAVS_VERSION && s.favs.count > 0 &&
+            s.favs.count <= MAX_FAVS;
+  prefs.end();
+  if (ok) f = s.favs;
+  return ok;
+}
+
+void saveFavs(const Favs& f) {
+  Stored s{FAVS_VERSION, f};
+  Preferences prefs;
+  prefs.begin("app", false);
+  prefs.putBytes("favs", &s, sizeof(s));
+  prefs.end();
+}
+
+int loadRotation() {
+  Preferences prefs;
+  if (!prefs.begin("app", true)) return 3;
+  int r = prefs.getInt("rot", 3);
+  prefs.end();
+  return r == 1 ? 1 : 3;
+}
+
+void saveRotation(int r) {
+  Preferences prefs;
+  prefs.begin("app", false);
+  prefs.putInt("rot", r);
+  prefs.end();
+}
+
+int loadTzIndex() {
+  Preferences prefs;
+  if (!prefs.begin("app", true)) return -1;
+  int i = prefs.getInt("tz", -1);
+  prefs.end();
+  return (i >= 0 && i < TIMEZONE_COUNT) ? i : -1;
+}
+
+void saveTzIndex(int i) {
+  Preferences prefs;
+  prefs.begin("app", false);
+  prefs.putInt("tz", i);
+  prefs.end();
+}

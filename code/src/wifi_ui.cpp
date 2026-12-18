@@ -94,8 +94,11 @@ std::vector<Net> scan(TFT_eSPI& tft) {
   drawCentered(tft, "Scanning for networks...", SCREEN_H / 2, 4, col::text,
                col::bg);
 
-  WiFi.disconnect();
-  delay(100);
+  // Scanning works while connected; only stop a pending connection attempt.
+  if (!WiFi.isConnected()) {
+    WiFi.disconnect();
+    delay(100);
+  }
   int n = WiFi.scanNetworks();
 
   std::vector<Net> nets;
@@ -143,9 +146,9 @@ void drawLock(TFT_eSPI& tft, int x, int cy, uint16_t bg) {
   (void)bg;
 }
 
-void drawList(TFT_eSPI& tft, const std::vector<Net>& nets, int page) {
+void drawList(TFT_eSPI& tft, const std::vector<Net>& nets, int page, bool allowBack) {
   tft.fillScreen(col::bg);
-  drawHeader(tft, "Choose a Wi-Fi network");
+  drawHeader(tft, allowBack ? "Wi-Fi" : "Choose a Wi-Fi network", allowBack ? "Back" : nullptr);
   drawButton(tft, btnRescan, "Rescan", col::panelHi);
 
   if (nets.empty()) {
@@ -162,8 +165,14 @@ void drawList(TFT_eSPI& tft, const std::vector<Net>& nets, int page) {
     Rect r = rowRect(i);
     tft.fillRoundRect(r.x, r.y, r.w, r.h, 6, col::panel);
     tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(col::text, col::panel);
-    tft.drawString(fitText(tft, n.ssid, r.w - 90, 4), r.x + 12, r.y + r.h / 2 + 1, 4);
+    bool current = WiFi.isConnected() && n.ssid == WiFi.SSID();
+    tft.setTextColor(current ? col::accent : col::text, col::panel);
+    tft.drawString(fitText(tft, n.ssid, r.w - (current ? 190 : 90), 4), r.x + 12, r.y + r.h / 2 + 1, 4);
+    if (current) {
+      tft.setTextDatum(MR_DATUM);
+      tft.setTextColor(col::accent, col::panel);
+      tft.drawString("Connected", r.x + r.w - 76, r.y + r.h / 2, 2);
+    }
     int cy = r.y + r.h / 2;
     if (n.secure) drawLock(tft, r.x + r.w - 66, cy, col::panel);
     drawSignal(tft, r.x + r.w - 40, cy + 11, n.rssi, col::panel);
@@ -346,10 +355,10 @@ void forget() {
   prefs.end();
 }
 
-void runPicker(TFT_eSPI& tft) {
+bool runPicker(TFT_eSPI& tft, bool allowBack) {
   std::vector<Net> nets = scan(tft);
   int page = 0;
-  drawList(tft, nets, page);
+  drawList(tft, nets, page, allowBack);
 
   TouchPoint p;
   for (;;) {
@@ -359,18 +368,26 @@ void runPicker(TFT_eSPI& tft) {
     }
     int pages = (nets.size() + ROWS_PER_PAGE - 1) / ROWS_PER_PAGE;
 
+    if (allowBack && BACK_BTN.contains(p.x, p.y)) {
+      // A failed attempt may have dropped us; get back on the saved network.
+      String ssid, pass;
+      if (!WiFi.isConnected() && loadCreds(ssid, pass)) {
+        connectWithProgress(tft, ssid, pass, 15000);
+      }
+      return false;
+    }
     if (btnRescan.contains(p.x, p.y)) {
       nets = scan(tft);
       page = 0;
-      drawList(tft, nets, page);
+      drawList(tft, nets, page, allowBack);
       continue;
     }
     if (pages > 1 && page > 0 && btnPrev.contains(p.x, p.y)) {
-      drawList(tft, nets, --page);
+      drawList(tft, nets, --page, allowBack);
       continue;
     }
     if (pages > 1 && page < pages - 1 && btnNext.contains(p.x, p.y)) {
-      drawList(tft, nets, ++page);
+      drawList(tft, nets, ++page, allowBack);
       continue;
     }
 
@@ -378,23 +395,24 @@ void runPicker(TFT_eSPI& tft) {
       size_t idx = page * ROWS_PER_PAGE + i;
       if (idx >= nets.size() || !rowRect(i).contains(p.x, p.y)) continue;
       Net net = nets[idx];
+      if (WiFi.isConnected() && net.ssid == WiFi.SSID()) return true;  // already on it
 
       String pass;
       if (net.secure && !promptPassword(tft, net.ssid, pass)) {
-        drawList(tft, nets, page);
+        drawList(tft, nets, page, allowBack);
         break;
       }
       ConnResult r = connectWithProgress(tft, net.ssid, pass, 20000);
       if (r == ConnResult::Ok) {
         saveCreds(net.ssid, pass);
-        return;
+        return true;
       }
       if (r == ConnResult::NoSsid) {
         showMessage(tft, "Network not found", "It may be out of range. Try rescanning.", col::danger);
       } else if (r == ConnResult::Failed) {
         showMessage(tft, "Couldn't connect", "Check the password and try again.", col::danger);
       }
-      drawList(tft, nets, page);
+      drawList(tft, nets, page, allowBack);
       break;
     }
   }

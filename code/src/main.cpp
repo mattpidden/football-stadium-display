@@ -2,36 +2,78 @@
 #include <TFT_eSPI.h>
 #include <WiFi.h>
 
+#include "dashboard.h"
+#include "favs.h"
+#include "logos.h"
+#include "picker.h"
+#include "settings.h"
+#include "time_util.h"
 #include "touch.h"
 #include "ui.h"
 #include "wifi_ui.h"
 
+// TLS + JSON parsing need more than the default 8 KB loop() stack.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
 TFT_eSPI tft;
+Favs favs;
 
-const Rect btnChange{12, 256, 148, 50};
-const Rect btnForget{166, 256, 148, 50};
-const Rect btnRecal{320, 256, 148, 50};
+void waitForClock() {
+  showLoading(tft, "Syncing clock...");
+  uint32_t t0 = millis();
+  while (!timeIsSet() && millis() - t0 < 10000) delay(100);
+}
 
-void drawStatus() {
-  tft.fillRect(0, 150, SCREEN_W, 90, col::bg);
-  bool up = WiFi.isConnected();
-  drawCentered(tft, up ? "Connected" : "Reconnecting...", 70, 4,
-               up ? col::accent : col::danger, col::bg);
-  drawCentered(tft, WiFi.SSID(), 110, 4, col::text, col::bg);
-  if (up) {
-    drawCentered(tft, "IP " + WiFi.localIP().toString(), 165, 2, col::muted, col::bg);
-    drawCentered(tft, "Signal " + String(WiFi.RSSI()) + " dBm", 190, 2, col::muted, col::bg);
+#ifdef SELFTEST
+#include "espn.h"
+void runSelfTest() {
+  Serial.printf("\n=== SELFTEST heap %u, max block %u ===\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  configTzTime("EST5EDT,M3.2.0,M11.1.0", "pool.ntp.org");
+  uint32_t t0 = millis();
+  while (!timeIsSet() && millis() - t0 < 10000) delay(100);
+  Serial.printf("clock set: %d, now %ld\n", timeIsSet(), (long)time(nullptr));
+
+  std::vector<TeamGroup> divs;
+  bool ok = fetchNflDivisions(divs);
+  Serial.printf("NFL divisions ok=%d n=%u\n", ok, (unsigned)divs.size());
+  for (auto& d : divs) {
+    String s = d.name + ":";
+    for (auto& t : d.teams) s += " " + t.abbr + "(" + t.id + "," + t.name + ")";
+    Serial.println(s);
   }
+  for (int conf : {8, 37, 18}) {
+    std::vector<TeamEntry> teams;
+    ok = fetchConferenceTeams(conf, teams);
+    String s = "conf " + String(conf) + " ok=" + ok + " n=" + teams.size() + ":";
+    for (auto& t : teams) s += " " + t.name;
+    Serial.println(s);
+  }
+  Fav tests[4] = {{FavKind::NflTeam, "12", "KC", "Chiefs"},
+                  {FavKind::CfbTeam, "333", "ALA", "Alabama"},
+                  {FavKind::Cfp, "cfp", "CFP", "CFP"},
+                  {FavKind::NflPlayoffs, "nflpo", "NFL", "NFL Playoffs"}};
+  for (auto& f : tests) {
+    FavData d;
+    ok = fetchFavData(f, d);
+    const Game& g = d.game;
+    Serial.printf("%s ok=%d valid=%d msg='%s' color=%04x rec=%s logo=%s\n", f.name, ok, g.valid,
+                  d.message.c_str(), d.color, d.record.c_str(), d.teamLogo.c_str());
+    if (g.valid) {
+      Serial.printf("  %s | %s %s(%s,#%d) @ %s %s(%s,#%d) | %s | tv=%s | %s | %s | kick %s\n",
+                    g.label.c_str(), g.away.abbr.c_str(), g.away.name.c_str(), g.away.score.c_str(),
+                    g.away.rank, g.home.abbr.c_str(), g.home.name.c_str(), g.home.score.c_str(),
+                    g.home.rank, g.state.c_str(), g.tv.c_str(), g.detail.c_str(), g.venue.c_str(),
+                    formatKickoff(g.start, g.timeValid).c_str());
+      Serial.printf("  countdown %s\n", formatCountdownShort(g.start - time(nullptr)).c_str());
+      ensureLogo(g.away.logo, 96);
+      ensureLogo(g.home.logo, 96);
+    }
+    if (d.teamLogo.length()) ensureLogo(d.teamLogo, 40);
+    Serial.printf("  heap %u, max block %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
+  Serial.println("=== SELFTEST done ===");
 }
-
-void drawHome() {
-  tft.fillScreen(col::bg);
-  drawHeader(tft, "Wi-Fi");
-  drawStatus();
-  drawButton(tft, btnChange, "Change network", col::panelHi);
-  drawButton(tft, btnForget, "Forget network", col::panelHi);
-  drawButton(tft, btnRecal, "Calibrate touch", col::panelHi);
-}
+#endif
 
 void setup() {
   Serial.begin(115200);
@@ -39,38 +81,31 @@ void setup() {
   digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
 
   tft.init();
-  tft.setRotation(1);  // landscape, 480x320
+  tft.setRotation(loadRotation());  // landscape, 480x320, either way up
   tft.fillScreen(col::bg);
 
   touchBegin(tft);
   wifiui::connectBlocking(tft);
-  Serial.printf("Connected to %s, IP %s\n", WiFi.SSID().c_str(),
-                WiFi.localIP().toString().c_str());
-  drawHome();
+  Serial.printf("Connected to %s, IP %s, heap %u\n", WiFi.SSID().c_str(),
+                WiFi.localIP().toString().c_str(), ESP.getFreeHeap());
+
+  logosBegin();
+#ifdef SELFTEST
+  runSelfTest();
+#endif
+  if (loadTzIndex() < 0) runTimezonePicker(tft);  // first boot
+  applyTimezone();
+  waitForClock();
+
+  if (!loadFavs(favs)) runFavouritePicker(tft, favs);  // first boot
+  dashboardBegin(tft, favs);
 }
 
 void loop() {
-  static uint32_t lastRefresh = 0;
-  if (millis() - lastRefresh > 3000) {
-    lastRefresh = millis();
-    drawStatus();
+  if (dashboardLoop(tft) == DashAction::OpenSettings) {
+    runSettings(tft, favs);
+    if (favs.count == 0) runFavouritePicker(tft, favs);
+    dashboardBegin(tft, favs);
   }
-
-  TouchPoint p;
-  if (touchTapped(p)) {
-    if (btnChange.contains(p.x, p.y)) {
-      wifiui::runPicker(tft);
-      drawHome();
-    } else if (btnForget.contains(p.x, p.y)) {
-      wifiui::forget();
-      WiFi.disconnect();
-      showMessage(tft, "Network forgotten", "The saved password has been deleted.", col::text);
-      wifiui::runPicker(tft);
-      drawHome();
-    } else if (btnRecal.contains(p.x, p.y)) {
-      touchCalibrate(tft);
-      drawHome();
-    }
-  }
-  delay(10);
+  delay(5);
 }
