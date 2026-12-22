@@ -43,6 +43,7 @@ void teamFieldsFilter(JsonObject t) {
 
 // Fields we keep from one event (same shape in /teams/{id} and /scoreboard).
 void eventFilter(JsonObject ev) {
+  ev["id"] = true;
   ev["date"] = true;
   ev["timeValid"] = true;
   ev["week"]["text"] = true;
@@ -87,6 +88,7 @@ String scoreText(JsonVariantConst sc) {
 void parseEvent(JsonVariantConst ev, Game& g) {
   g = Game();
   g.valid = true;
+  g.eventId = ev["id"] | "";
   g.start = parseIsoUtc(ev["date"] | "");
   g.timeValid = ev["timeValid"] | true;
 
@@ -118,6 +120,27 @@ void parseEvent(JsonVariantConst ev, Game& g) {
   }
 }
 
+// From a team's schedule (this season part, ~45 KB, filtered): the game being
+// played, else the next one, else the most recent result. False if none.
+bool fetchSchedule(const char* league, const String& teamId, Game& out) {
+  JsonDocument filter;
+  eventFilter(filter["events"][0].to<JsonObject>());
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + league + "/teams/" + teamId + "/schedule", doc, filter)) return false;
+  JsonArrayConst evs = doc["events"];
+  int live = -1, next = -1, last = -1;
+  for (size_t i = 0; i < evs.size(); i++) {
+    const char* st = evs[i]["competitions"][0]["status"]["type"]["state"] | "pre";
+    if (!strcmp(st, "in") && live < 0) live = i;
+    if (!strcmp(st, "pre") && next < 0) next = i;
+    if (!strcmp(st, "post")) last = i;
+  }
+  int pick = live >= 0 ? live : next >= 0 ? next : last;
+  if (pick < 0) return false;
+  parseEvent(evs[pick], out);
+  return true;
+}
+
 bool fetchTeam(const Fav& fav, FavData& out) {
   const char* league = fav.kind == FavKind::NflTeam ? "nfl" : "college-football";
   JsonDocument filter;
@@ -135,11 +158,16 @@ bool fetchTeam(const Fav& fav, FavData& out) {
   out.record = t["record"]["items"][0]["summary"] | "";
   JsonVariantConst ev = t["nextEvent"][0];
   if (ev.isNull()) {
-    out.game = Game();
-    out.message = "No upcoming games";
+    // ESPN leaves nextEvent empty while the team's game is being played (and
+    // sometimes otherwise), so look in the team's schedule instead.
+    if (!fetchSchedule(league, fav.id, out.game)) {
+      out.game = Game();
+      out.message = "No upcoming games";
+    }
   } else {
     parseEvent(ev, out.game);
   }
+  out.game.league = league;
   return true;
 }
 
@@ -177,6 +205,7 @@ bool fetchPlayoffs(const Fav& fav, FavData& out) {
     out.message = cfp ? "No playoff games scheduled" : "Playoffs not scheduled yet";
   } else {
     parseEvent(evs[pick], out.game);
+    out.game.league = cfp ? "college-football" : "nfl";
   }
   return true;
 }
@@ -237,4 +266,212 @@ bool fetchFavData(const Fav& fav, FavData& out) {
                 : fetchPlayoffs(fav, out);
   if (ok) out.loaded = true;
   return ok;
+}
+
+// ------------------------------------------------------------------ live --
+
+bool fetchLive(const String& league, const String& eventId, LiveData& d) {
+  JsonDocument filter;
+  filter["week"]["text"] = true;
+  JsonObject c = filter["competitions"][0].to<JsonObject>();
+  c["venue"]["fullName"] = true;
+  c["venue"]["address"]["city"] = true;
+  c["venue"]["address"]["state"] = true;
+  c["broadcasts"][0]["names"] = true;
+  c["notes"][0]["headline"] = true;
+  JsonObject st = c["status"].to<JsonObject>();
+  st["displayClock"] = true;
+  st["period"] = true;
+  st["type"]["name"] = true;
+  st["type"]["state"] = true;
+  st["type"]["shortDetail"] = true;
+  JsonObject cp = c["competitors"][0].to<JsonObject>();
+  cp["homeAway"] = true;
+  cp["score"] = true;
+  cp["records"][0]["summary"] = true;
+  cp["linescores"][0]["value"] = true;
+  cp["curatedRank"]["current"] = true;
+  JsonObject t = cp["team"].to<JsonObject>();
+  teamFieldsFilter(t);
+  t["logo"] = true;
+  t["color"] = true;
+  t["alternateColor"] = true;
+  JsonObject s = c["situation"].to<JsonObject>();
+  for (const char* k : {"down", "distance", "yardLine", "possession", "downDistanceText",
+                        "isRedZone", "homeTimeouts", "awayTimeouts"}) {
+    s[k] = true;
+  }
+  JsonObject lp = s["lastPlay"].to<JsonObject>();
+  lp["id"] = true;
+  lp["type"]["text"] = true;
+  lp["text"] = true;
+  lp["team"]["id"] = true;
+  lp["probability"]["homeWinPercentage"] = true;
+  JsonObject ld = c["leaders"][0].to<JsonObject>();
+  ld["name"] = true;
+  ld["leaders"][0]["displayValue"] = true;
+  ld["leaders"][0]["athlete"]["shortName"] = true;
+  ld["leaders"][0]["team"]["id"] = true;
+
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + league + "/scoreboard/" + eventId, doc, filter)) return false;
+
+  d = LiveData();
+  d.ok = true;
+  d.eventId = eventId;
+  d.league = league;
+  JsonVariantConst comp = doc["competitions"][0];
+  JsonVariantConst status = comp["status"];
+  d.state = status["type"]["state"] | "pre";
+  d.statusName = status["type"]["name"] | "";
+  d.detail = status["type"]["shortDetail"] | "";
+  d.clock = status["displayClock"] | "";
+  d.period = status["period"] | 0;
+  const char* note = comp["notes"][0]["headline"] | "";
+  d.label = *note ? shortenNote(note) : String(doc["week"]["text"] | "");
+  d.tv = comp["broadcasts"][0]["names"][0] | "";
+  d.venue = comp["venue"]["fullName"] | "";
+  d.city = comp["venue"]["address"]["city"] | "";
+  d.region = comp["venue"]["address"]["state"] | "";
+
+  for (JsonVariantConst x : comp["competitors"].as<JsonArrayConst>()) {
+    LiveTeam& lt = strcmp(x["homeAway"] | "", "home") == 0 ? d.home : d.away;
+    JsonVariantConst tm = x["team"];
+    lt.id = tm["id"] | "";
+    lt.abbr = tm["abbreviation"] | "";
+    lt.name = tm["shortDisplayName"] | "";
+    lt.logo = tm["logo"] | "";
+    lt.color = hex565(tm["color"] | "", col::panelHi);
+    lt.alt = hex565(tm["alternateColor"] | "", col::text);
+    lt.score = scoreText(x["score"]).toInt();
+    lt.record = x["records"][0]["summary"] | "";
+    int rank = x["curatedRank"]["current"] | 0;
+    lt.rank = (rank >= 1 && rank <= 25) ? rank : 0;
+    for (JsonVariantConst ls : x["linescores"].as<JsonArrayConst>()) {
+      lt.lines.push_back((int)(ls["value"] | 0.0f));
+    }
+  }
+
+  JsonVariantConst s2 = comp["situation"];
+  if (!s2.isNull()) {
+    d.hasSit = true;
+    d.down = s2["down"] | 0;
+    d.distance = s2["distance"] | 0;
+    d.yardLine = s2["yardLine"] | -1;
+    d.possession = s2["possession"] | "";
+    d.downDist = s2["downDistanceText"] | "";
+    d.redZone = s2["isRedZone"] | false;
+    d.home.timeouts = s2["homeTimeouts"] | -1;
+    d.away.timeouts = s2["awayTimeouts"] | -1;
+    JsonVariantConst p = s2["lastPlay"];
+    d.lastPlayId = p["id"] | "";
+    d.lastPlayType = p["type"]["text"] | "";
+    d.lastPlayText = p["text"] | "";
+    d.lastPlayText.trim();
+    d.lastPlayTeam = p["team"]["id"] | "";
+    JsonVariantConst wp = p["probability"]["homeWinPercentage"];
+    if (wp.is<float>()) d.homeWinPct = wp.as<float>();
+  }
+
+  for (JsonVariantConst L : comp["leaders"].as<JsonArrayConst>()) {
+    if (d.leaderCount >= 3) break;
+    String name = L["name"] | "";
+    const char* label = name == "passingYards"   ? "PASSING"
+                        : name == "rushingYards"   ? "RUSHING"
+                        : name == "receivingYards" ? "RECEIVING"
+                                                   : nullptr;
+    JsonVariantConst top = L["leaders"][0];
+    if (!label || top.isNull()) continue;
+    Leader& ld2 = d.leaders[d.leaderCount++];
+    ld2.stat = label;
+    ld2.athlete = top["athlete"]["shortName"] | "";
+    ld2.value = top["displayValue"] | "";
+    ld2.teamId = top["team"]["id"] | "";
+  }
+  return true;
+}
+
+bool fetchTeamStats(const LiveData& d, std::vector<StatLine>& out) {
+  static const struct {
+    const char* key;
+    const char* label;
+  } WANT[] = {
+      {"totalYards", "Total yards"}, {"netPassingYards", "Passing"},
+      {"rushingYards", "Rushing"},   {"firstDowns", "1st downs"},
+      {"thirdDownEff", "3rd downs"}, {"turnovers", "Turnovers"},
+      {"possessionTime", "Possession"},
+  };
+  JsonDocument filter;
+  JsonObject t = filter["boxscore"]["teams"][0].to<JsonObject>();
+  t["team"]["id"] = true;
+  t["statistics"][0]["name"] = true;
+  t["statistics"][0]["displayValue"] = true;
+
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + d.league + "/summary?event=" + d.eventId, doc, filter)) return false;
+
+  out.clear();
+  for (auto& w : WANT) out.push_back({w.label, "", ""});
+  for (JsonVariantConst team : doc["boxscore"]["teams"].as<JsonArrayConst>()) {
+    bool home = d.home.id == (team["team"]["id"] | "");
+    for (JsonVariantConst st : team["statistics"].as<JsonArrayConst>()) {
+      const char* name = st["name"] | "";
+      for (size_t i = 0; i < sizeof(WANT) / sizeof(WANT[0]); i++) {
+        if (strcmp(name, WANT[i].key) != 0) continue;
+        String v = st["displayValue"] | "";
+        v.trim();
+        (home ? out[i].home : out[i].away) = v;
+      }
+    }
+  }
+  out.erase(std::remove_if(out.begin(), out.end(),
+                           [](const StatLine& l) { return l.away.isEmpty() && l.home.isEmpty(); }),
+            out.end());
+  return !out.empty();
+}
+
+bool fetchPlayTiming(const String& league, const String& eventId, const String& playId,
+                     PlayTiming& out) {
+  JsonDocument filter;
+  filter["wallclock"] = true;
+  filter["clock"]["value"] = true;
+  filter["period"]["number"] = true;
+  JsonDocument doc;
+  String url = "https://sports.core.api.espn.com/v2/sports/football/leagues/" + league +
+               "/events/" + eventId + "/competitions/" + eventId + "/plays/" + playId;
+  if (!fetchJson(url, doc, filter)) return false;
+  out.wallclock = parseIsoUtc(doc["wallclock"] | "");
+  out.clockSecs = (int)(doc["clock"]["value"] | -1.0f);
+  out.period = doc["period"]["number"] | 0;
+  return out.wallclock > 0 && out.clockSecs >= 0;
+}
+
+bool fetchTimeoutPlays(const String& league, const String& eventId, std::vector<TimeoutPlay>& out) {
+  JsonDocument filter;
+  JsonObject it = filter["items"][0].to<JsonObject>();
+  it["id"] = true;
+  it["type"]["text"] = true;
+  it["team"]["$ref"] = true;
+  it["period"]["number"] = true;
+  it["text"] = true;
+  JsonDocument doc;
+  String url = "https://sports.core.api.espn.com/v2/sports/football/leagues/" + league +
+               "/events/" + eventId + "/competitions/" + eventId + "/plays?limit=400";
+  if (!fetchJson(url, doc, filter)) return false;
+  out.clear();
+  for (JsonVariantConst p : doc["items"].as<JsonArrayConst>()) {
+    if (strcmp(p["type"]["text"] | "", "Timeout") != 0) continue;  // not "Official Timeout"
+    // ".../teams/2633?lang=en" -> "2633"
+    String ref = p["team"]["$ref"] | "";
+    int a = ref.indexOf("/teams/");
+    if (a < 0) continue;
+    int b = ref.indexOf('?', a);
+    TimeoutPlay t;
+    t.id = p["id"] | "";
+    t.teamId = ref.substring(a + 7, b < 0 ? ref.length() : b);
+    t.period = p["period"]["number"] | 0;
+    t.text = p["text"] | "";
+    out.push_back(t);
+  }
+  return true;
 }

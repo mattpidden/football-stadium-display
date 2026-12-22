@@ -46,8 +46,16 @@ void drawCentered(TFT_eSPI& tft, const String& s, int16_t y, uint8_t font,
                   uint16_t fg, uint16_t bg);
 // Shorten text with ".." so it fits in maxW pixels.
 String fitText(TFT_eSPI& tft, const String& s, int16_t maxW, uint8_t font);
-// Full-screen "please wait" text.
-void showLoading(TFT_eSPI& tft, const String& text);
+// Settings cog centred at (cx, cy), drawn on background bg.
+void drawGearIcon(TFT_eSPI& tft, int cx, int cy, uint16_t bg);
+// Word-wrapped text centred on cx. Pass fg == bg for a transparent background.
+// Returns the number of lines drawn.
+int drawWrapped(TFT_eSPI& tft, const String& text, int cx, int y, int maxW, uint8_t font,
+                int lineH, int maxLines, uint16_t fg, uint16_t bg);
+// Full-screen "please wait": a football, a big 3D stadium-type headline
+// ("SETTING THE GAME CLOCK") and a plain line underneath saying what's
+// actually happening. Leaves the bottom of the screen (y > 230) free.
+void showLoading(TFT_eSPI& tft, const String& title, const String& sub = "");
 // Full-screen message with an OK button; blocks until OK is tapped.
 void showMessage(TFT_eSPI& tft, const char* title, const String& body,
                  uint16_t titleColor);

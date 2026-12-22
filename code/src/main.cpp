@@ -2,8 +2,10 @@
 #include <TFT_eSPI.h>
 #include <WiFi.h>
 
+#include "console.h"
 #include "dashboard.h"
 #include "favs.h"
+#include "leds.h"
 #include "logos.h"
 #include "picker.h"
 #include "settings.h"
@@ -19,7 +21,7 @@ TFT_eSPI tft;
 Favs favs;
 
 void waitForClock() {
-  showLoading(tft, "Syncing clock...");
+  showLoading(tft, "Setting the game clock", "Syncing the time");
   uint32_t t0 = millis();
   while (!timeIsSet() && millis() - t0 < 10000) delay(100);
 }
@@ -77,6 +79,7 @@ void runSelfTest() {
 
 void setup() {
   Serial.begin(115200);
+  leds::begin();  // field white, stand dark
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
 
@@ -84,6 +87,7 @@ void setup() {
   tft.setRotation(loadRotation());  // landscape, 480x320, either way up
   tft.fillScreen(col::bg);
 
+  consoleBegin(tft);
   touchBegin(tft);
   wifiui::connectBlocking(tft);
   Serial.printf("Connected to %s, IP %s, heap %u\n", WiFi.SSID().c_str(),
@@ -103,9 +107,13 @@ void setup() {
 
 void loop() {
   if (dashboardLoop(tft) == DashAction::OpenSettings) {
-    runSettings(tft, favs);
-    if (favs.count == 0) runFavouritePicker(tft, favs);
-    dashboardBegin(tft, favs);
+    bool reload = runSettings(tft, favs);
+    if (favs.count == 0) {
+      runFavouritePicker(tft, favs);
+      reload = true;
+    }
+    if (reload) dashboardBegin(tft, favs);  // fetches every favourite again
+    else dashboardResume(tft);              // just redraw what we had
   }
   delay(5);
 }

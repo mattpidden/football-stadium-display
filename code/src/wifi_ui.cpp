@@ -37,9 +37,7 @@ enum class ConnResult { Ok, NoSsid, Failed, Cancelled };
 
 ConnResult connectWithProgress(TFT_eSPI& tft, const String& ssid,
                                const String& pass, uint32_t timeoutMs) {
-  tft.fillScreen(col::bg);
-  drawCentered(tft, "Connecting to", 110, 2, col::muted, col::bg);
-  drawCentered(tft, ssid, 145, 4, col::text, col::bg);
+  showLoading(tft, "Joining the huddle", "Connecting to " + ssid);
   Rect cancel{SCREEN_W / 2 - 70, 240, 140, 44};
   drawButton(tft, cancel, "Cancel", col::panelHi);
 
@@ -65,7 +63,7 @@ ConnResult connectWithProgress(TFT_eSPI& tft, const String& ssid,
     if (millis() - lastAnim > 250) {  // three bouncing dots
       lastAnim = millis();
       for (int i = 0; i < 3; i++) {
-        tft.fillCircle(SCREEN_W / 2 - 24 + i * 24, 190, 6,
+        tft.fillCircle(SCREEN_W / 2 - 24 + i * 24, 220, 6,
                        i == frame % 3 ? col::accent : col::panelHi);
       }
       frame++;
@@ -90,9 +88,7 @@ struct Net {
 };
 
 std::vector<Net> scan(TFT_eSPI& tft) {
-  tft.fillScreen(col::bg);
-  drawCentered(tft, "Scanning for networks...", SCREEN_H / 2, 4, col::text,
-               col::bg);
+  showLoading(tft, "Scanning the airwaves", "Looking for Wi-Fi networks");
 
   // Scanning works while connected; only stop a pending connection attempt.
   if (!WiFi.isConnected()) {

@@ -1,4 +1,6 @@
 #include "ui.h"
+
+#include "fx.h"
 #include "touch.h"
 
 void drawButton(TFT_eSPI& tft, const Rect& r, const char* label, uint16_t fill,
@@ -53,13 +55,64 @@ void showMessage(TFT_eSPI& tft, const char* title, const String& body,
   }
 }
 
-void showLoading(TFT_eSPI& tft, const String& text) {
+void showLoading(TFT_eSPI& tft, const String& title, const String& sub) {
   tft.fillScreen(col::bg);
-  drawCentered(tft, text, SCREEN_H / 2, 4, col::text, col::bg);
+  // Football
+  const int bx = SCREEN_W / 2, by = 74;
+  tft.fillEllipse(bx + 3, by + 3, 26, 16, TFT_BLACK);
+  tft.fillEllipse(bx, by, 26, 16, rgb(150, 85, 40));
+  tft.drawFastHLine(bx - 12, by, 24, TFT_WHITE);
+  for (int i = -2; i <= 2; i++) tft.drawFastVLine(bx + i * 5, by - 3, 7, TFT_WHITE);
+  for (int sx : {-1, 1}) tft.fillRect(bx + sx * 19 - 1, by - 8, 3, 16, TFT_WHITE);  // stripes
+  String t = title;
+  t.toUpperCase();
+  fx::bigText(tft, t, SCREEN_W / 2, 140, SCREEN_W - 30, TFT_WHITE, 3, col::accent, 1);
+  if (sub.length()) drawCentered(tft, fitText(tft, sub, SCREEN_W - 30, 4), 192, 4, col::muted, col::bg);
 }
 
 uint16_t hex565(const char* hex, uint16_t fallback) {
   if (!hex || strlen(hex) != 6) return fallback;
   uint32_t v = strtoul(hex, nullptr, 16);
   return rgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+
+void drawGearIcon(TFT_eSPI& tft, int cx, int cy, uint16_t bg) {
+  for (int k = 0; k < 8; k++) {
+    float a = k * PI / 4;
+    tft.fillCircle(cx + cos(a) * 8, cy + sin(a) * 8, 3, col::muted);
+  }
+  tft.fillCircle(cx, cy, 7, col::muted);
+  tft.fillCircle(cx, cy, 3, bg);
+}
+
+int drawWrapped(TFT_eSPI& tft, const String& text, int cx, int y, int maxW, uint8_t font,
+                int lineH, int maxLines, uint16_t fg, uint16_t bg) {
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(fg, bg);
+  String rest = text;
+  rest.trim();
+  int lines = 0;
+  while (rest.length() && lines < maxLines) {
+    String line;
+    if (tft.textWidth(rest, font) <= maxW) {
+      line = rest;
+      rest = "";
+    } else {
+      // Longest prefix that fits, broken at a space.
+      int cut = -1;
+      for (int i = 1; i < (int)rest.length(); i++) {
+        if (rest[i] == ' ' && tft.textWidth(rest.substring(0, i), font) <= maxW) cut = i;
+      }
+      if (cut < 0 || lines == maxLines - 1) {
+        line = fitText(tft, rest, maxW, font);
+        rest = "";
+      } else {
+        line = rest.substring(0, cut);
+        rest = rest.substring(cut + 1);
+      }
+    }
+    tft.drawString(line, cx, y + lines * lineH, font);
+    lines++;
+  }
+  return lines;
 }

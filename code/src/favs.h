@@ -37,3 +37,9 @@ int loadRotation();
 void saveRotation(int r);
 int loadTzIndex();  // -1 if never chosen
 void saveTzIndex(int i);
+// TV delay: live updates are held back this many seconds so the display
+// doesn't spoil what's about to happen on a TV or stream that's behind.
+extern const int TV_DELAYS[];  // the choices offered in Settings, in seconds
+extern const int TV_DELAY_COUNT;
+int loadTvDelay();  // 0 = off
+void saveTvDelay(int secs);

@@ -31,10 +31,13 @@ void drawTitleBar(TFT_eSPI& tft, const String& title) {
 // ------------------------------------------------------------- main menu --
 enum class Choice { Nfl, College, Cfp, NflPlayoffs, Done, StartOver, Back };
 
-void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack) {
+// wizard = first-time setup (picks several in a row, with Done / Start over);
+// otherwise it adds just one team, from the "Your teams" screen.
+void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack, bool wizard = true) {
   tft.fillScreen(col::bg);
   char title[48];
-  if (favs.count == 0) snprintf(title, sizeof(title), "Pick your favourite team");
+  if (!wizard) snprintf(title, sizeof(title), "Add a team (#%d)", favs.count + 1);
+  else if (favs.count == 0) snprintf(title, sizeof(title), "Pick your favourite team");
   else snprintf(title, sizeof(title), "Pick favourite #%d", favs.count + 1);
   drawHeader(tft, title, allowBack ? "Back" : nullptr);
 
@@ -58,13 +61,13 @@ void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack) {
              hasCfp ? col::panel : col::panelHi, hasCfp ? col::muted : col::text);
   drawButton(tft, bNflPo, hasNflPo ? "NFL Playoffs (added)" : "NFL Playoffs",
              hasNflPo ? col::panel : col::panelHi, hasNflPo ? col::muted : col::text);
-  if (favs.count > 0) {
+  if (wizard && favs.count > 0) {
     drawButton(tft, bDone, "No more, done", col::accent, col::text, 4);
     drawButton(tft, bReset, "Start over", col::panel);
   }
 }
 
-Choice waitMenu(const Favs& favs, bool allowBack) {
+Choice waitMenu(const Favs& favs, bool allowBack, bool wizard = true) {
   for (;;) {
     TouchPoint p = waitTap();
     if (allowBack && BACK_BTN.contains(p.x, p.y)) return Choice::Back;
@@ -73,8 +76,8 @@ Choice waitMenu(const Favs& favs, bool allowBack) {
     if (bCfp.contains(p.x, p.y) && !favs.contains(FavKind::Cfp, "cfp")) return Choice::Cfp;
     if (bNflPo.contains(p.x, p.y) && !favs.contains(FavKind::NflPlayoffs, "nflpo"))
       return Choice::NflPlayoffs;
-    if (favs.count > 0 && bDone.contains(p.x, p.y)) return Choice::Done;
-    if (favs.count > 0 && bReset.contains(p.x, p.y)) return Choice::StartOver;
+    if (wizard && favs.count > 0 && bDone.contains(p.x, p.y)) return Choice::Done;
+    if (wizard && favs.count > 0 && bReset.contains(p.x, p.y)) return Choice::StartOver;
   }
 }
 
@@ -82,7 +85,7 @@ Choice waitMenu(const Favs& favs, bool allowBack) {
 // All 32 teams on one screen: a row per division, 4 teams per row.
 bool pickNfl(TFT_eSPI& tft, Favs& favs) {
   if (nflDivisions.empty()) {
-    showLoading(tft, "Loading NFL teams...");
+    showLoading(tft, "Calling the league office", "Loading NFL teams");
     if (!fetchNflDivisions(nflDivisions)) {
       showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);
       return false;
@@ -183,7 +186,7 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
       }
     }
     const Conference& conf = FBS_CONFERENCES[chosen];
-    showLoading(tft, String("Loading ") + conf.name + " teams...");
+    showLoading(tft, String("Recruiting the ") + conf.name, "Loading teams");
     std::vector<TeamEntry> teams;
     if (!fetchConferenceTeams(conf.id, teams)) {
       showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);
@@ -193,9 +196,111 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
   }
 }
 
+// Adds one team (or playoff). Back returns without adding.
+void addOne(TFT_eSPI& tft, Favs& favs) {
+  for (;;) {
+    drawMenu(tft, favs, true, false);
+    Choice c = waitMenu(favs, true, false);
+    int before = favs.count;
+    switch (c) {
+      case Choice::Back: return;
+      case Choice::Cfp: favs.add(FavKind::Cfp, "cfp", "CFP", "CFP"); break;
+      case Choice::NflPlayoffs: favs.add(FavKind::NflPlayoffs, "nflpo", "NFL", "NFL Playoffs"); break;
+      case Choice::Nfl: pickNfl(tft, favs); break;
+      case Choice::College: pickCollege(tft, favs); break;
+      default: break;
+    }
+    if (favs.count > before) return;
+  }
+}
+
+// ------------------------------------------------------------ your teams --
+// The current favourites in order: move one up, remove one, or add another.
+// Back throws away the changes, Save keeps them.
+const Rect bSave{SCREEN_W - 90, 6, 84, 32};
+const Rect bAdd{12, 278, 456, 36};
+Rect rowRect(int i) { return {12, (int16_t)(46 + i * 46), 456, 42}; }
+Rect upRect(int i) { return {300, (int16_t)(46 + i * 46 + 4), 70, 34}; }
+Rect removeRect(int i) { return {376, (int16_t)(46 + i * 46 + 4), 86, 34}; }
+
+const char* kindLabel(FavKind k) {
+  switch (k) {
+    case FavKind::NflTeam: return "NFL";
+    case FavKind::CfbTeam: return "College";
+    case FavKind::Cfp: return "Playoff";
+    default: return "Playoffs";
+  }
+}
+
+void drawYourTeams(TFT_eSPI& tft, const Favs& favs) {
+  tft.fillScreen(col::bg);
+  drawHeader(tft, "Your teams", "Back");
+  drawButton(tft, bSave, "Save", col::accent, col::text, 2);
+  for (int i = 0; i < favs.count; i++) {
+    Rect r = rowRect(i);
+    tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, col::panel);
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(i == 0 ? col::gold : col::muted, col::panel);
+    tft.drawString("#" + String(i + 1), r.x + 10, r.y + r.h / 2 + 1, 4);
+    tft.setTextColor(col::text, col::panel);
+    tft.drawString(fitText(tft, favs.items[i].name, 170, 4), r.x + 56, r.y + r.h / 2 + 1, 4);
+    tft.setTextColor(col::muted, col::panel);
+    tft.setTextDatum(MR_DATUM);
+    tft.drawString(kindLabel(favs.items[i].kind), upRect(i).x - 10, r.y + r.h / 2, 2);
+    if (i > 0) drawButton(tft, upRect(i), "Move up", col::panelHi, col::text, 2);
+    drawButton(tft, removeRect(i), "Remove", col::danger, col::text, 2);
+  }
+  if (favs.count == 0) drawCentered(tft, "No teams yet", 150, 4, col::muted, col::bg);
+  if (favs.count < MAX_FAVS) {
+    drawButton(tft, bAdd, "+  Add a team", col::panelHi, col::text, 4);
+  } else {
+    drawCentered(tft, "5 of 5. Remove one to add another.", 296, 2, col::muted, col::bg);
+  }
+}
+
+void runYourTeams(TFT_eSPI& tft, Favs& favs) {
+  const Favs original = favs;
+  for (;;) {
+    drawYourTeams(tft, favs);
+    bool redraw = false;
+    while (!redraw) {
+      TouchPoint p = waitTap();
+      if (BACK_BTN.contains(p.x, p.y)) {
+        favs = original;
+        return;
+      }
+      if (bSave.contains(p.x, p.y)) {
+        saveFavs(favs);
+        return;
+      }
+      if (favs.count < MAX_FAVS && bAdd.contains(p.x, p.y)) {
+        addOne(tft, favs);
+        redraw = true;
+      }
+      for (int i = 0; i < favs.count && !redraw; i++) {
+        if (i > 0 && upRect(i).contains(p.x, p.y)) {
+          Fav t = favs.items[i - 1];
+          favs.items[i - 1] = favs.items[i];
+          favs.items[i] = t;
+          redraw = true;
+        } else if (removeRect(i).contains(p.x, p.y)) {
+          for (int j = i; j < favs.count - 1; j++) favs.items[j] = favs.items[j + 1];
+          favs.count--;
+          redraw = true;
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 
 void runFavouritePicker(TFT_eSPI& tft, Favs& favs, bool allowBack) {
+  // From Settings, with teams already chosen: edit the list.
+  if (allowBack && favs.count > 0) {
+    runYourTeams(tft, favs);
+    return;
+  }
   const Favs original = favs;
   for (;;) {
     if (favs.count >= MAX_FAVS) break;

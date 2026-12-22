@@ -91,3 +91,21 @@ void saveTzIndex(int i) {
   prefs.putInt("tz", i);
   prefs.end();
 }
+
+const int TV_DELAYS[] = {0, 10, 20, 30, 45, 60, 90, 120};
+const int TV_DELAY_COUNT = sizeof(TV_DELAYS) / sizeof(TV_DELAYS[0]);
+
+int loadTvDelay() {
+  Preferences prefs;
+  if (!prefs.begin("app", true)) return 0;
+  int s = prefs.getInt("delay", 0);
+  prefs.end();
+  return constrain(s, 0, 300);
+}
+
+void saveTvDelay(int secs) {
+  Preferences prefs;
+  prefs.begin("app", false);
+  prefs.putInt("delay", secs);
+  prefs.end();
+}
