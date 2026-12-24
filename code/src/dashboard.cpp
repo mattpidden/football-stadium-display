@@ -312,7 +312,7 @@ void drawSmallCard(TFT_eSPI& tft, int slot) {
 
 // -------------------------------------------------------------- refresh --
 void drawAll(TFT_eSPI& tft) {
-  leds::off();  // no game on: the stand is dark
+  leds::off();  // no game on: stand and field glow faintly
   mainIdx = pickMain();
   slotCount = 0;
   for (int i = 0; i < gFavs->count; i++) {

@@ -11,6 +11,7 @@ constexpr int FIELD_LEDS = FIELD_MAX;  // cut shorter: driving the missing ones 
 constexpr int STAND_LEDS = 180;
 constexpr uint8_t FIELD_LEVEL = 40;   // field white during a game, of 255
 constexpr uint8_t IDLE_LEVEL = 10;    // field white with no game on
+constexpr uint8_t STAND_IDLE_LEVEL = 10;  // stand white with no game on: lights the inside
 constexpr uint8_t FIELD_FX_LEVEL = 200;  // field animations
 constexpr uint8_t STAND_LEVEL = 200;  // cap on the stand's brightness, of 255
 constexpr uint8_t BASE_LEVEL = 110;   // the resting team colours are dimmer than effects
@@ -476,9 +477,15 @@ void task(void*) {
     }
 
     render(s, now - s.start, isBase);
-    for (int i = 0; i < STAND_LEDS; i++) {
-      stand[i] = scene[i];
-      stand[i].nscale8_video(STAND_LEVEL);
+    if (isBase && s.fx == Fx::Off) {
+      // No game: a faint white glow, like the field. (Off as an effect, e.g.
+      // a dark build-up in an animation, still goes fully dark.)
+      fill_solid(stand, STAND_LEDS, CRGB(STAND_IDLE_LEVEL, STAND_IDLE_LEVEL, STAND_IDLE_LEVEL));
+    } else {
+      for (int i = 0; i < STAND_LEDS; i++) {
+        stand[i] = scene[i];
+        stand[i].nscale8_video(STAND_LEVEL);
+      }
     }
     FastLED.show();
     uint32_t spent = millis() - now;

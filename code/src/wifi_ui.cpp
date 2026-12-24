@@ -36,8 +36,9 @@ bool loadCreds(String& ssid, String& pass) {
 enum class ConnResult { Ok, NoSsid, Failed, Cancelled };
 
 ConnResult connectWithProgress(TFT_eSPI& tft, const String& ssid,
-                               const String& pass, uint32_t timeoutMs) {
-  showLoading(tft, "Joining the huddle", "Connecting to " + ssid);
+                               const String& pass, uint32_t timeoutMs,
+                               const String& note = "") {
+  showLoading(tft, "Joining the huddle", "Connecting to " + ssid + note);
   Rect cancel{SCREEN_W / 2 - 70, 240, 140, 44};
   drawButton(tft, cancel, "Cancel", col::panelHi);
 
@@ -414,16 +415,85 @@ bool runPicker(TFT_eSPI& tft, bool allowBack) {
   }
 }
 
+namespace {
+// A few goes at the saved network. The first attempt after power-up can fail
+// even with the right password (router still booting after a power cut, a
+// slow handshake), so one failure doesn't mean the password is wrong.
+ConnResult trySaved(TFT_eSPI& tft, const String& ssid, const String& pass) {
+  constexpr int TRIES = 3;
+  ConnResult r = ConnResult::Failed;
+  for (int i = 0; i < TRIES; i++) {
+    String note = i ? "  (try " + String(i + 1) + " of " + String(TRIES) + ")" : "";
+    r = connectWithProgress(tft, ssid, pass, i ? 20000 : 15000, note);
+    Serial.printf("[wifi] %s attempt %d: %s\n", ssid.c_str(), i + 1,
+                  r == ConnResult::Ok ? "ok" : r == ConnResult::NoSsid ? "not found"
+                                      : r == ConnResult::Cancelled ? "cancelled" : "failed");
+    if (r == ConnResult::Ok || r == ConnResult::Cancelled) return r;
+    delay(1000);
+  }
+  return r;
+}
+
+// The saved network didn't connect. Keeps the password, says so, and keeps
+// retrying by itself; choosing a different network is a separate button.
+void savedNetworkDown(TFT_eSPI& tft, const String& ssid, const String& pass, ConnResult last) {
+  constexpr uint32_t RETRY_MS = 30000;
+  const Rect bRetry{40, 232, 190, 50}, bChoose{250, 232, 190, 50};
+  for (;;) {
+    tft.fillScreen(col::bg);
+    drawHeader(tft, "Wi-Fi");
+    drawCentered(tft, "Can't reach " + fitText(tft, ssid, SCREEN_W - 200, 4), 78, 4, col::text, col::bg);
+    String why = last == ConnResult::NoSsid
+                     ? "The network isn't showing up. If the router was just switched on, give it a minute."
+                     : last == ConnResult::Cancelled
+                           ? "Connecting was cancelled."
+                           : "The network is there but didn't let the display join. This often fixes itself.";
+    drawWrapped(tft, why, SCREEN_W / 2, 112, SCREEN_W - 60, 2, 18, 3, col::muted, col::bg);
+    drawCentered(tft, "Your Wi-Fi password is still saved.", 176, 2, col::accent, col::bg);
+    drawButton(tft, bRetry, "Try again", col::accent, col::text, 4);
+    drawButton(tft, bChoose, "Other network", col::panelHi, col::text, 4);
+
+    uint32_t start = millis();
+    int shown = -1;
+    bool retry = false;
+    for (;;) {
+      int left = (int)((RETRY_MS - (millis() - start)) / 1000);
+      if (left < 0) { retry = true; break; }
+      if (left != shown) {
+        shown = left;
+        tft.fillRect(0, 196, SCREEN_W, 22, col::bg);
+        drawCentered(tft, "Trying again in " + String(left + 1) + " s", 206, 2, col::muted, col::bg);
+      }
+      TouchPoint p;
+      if (touchTapped(p)) {
+        if (bRetry.contains(p.x, p.y)) { retry = true; break; }
+        if (bChoose.contains(p.x, p.y)) {
+          if (runPicker(tft, true) && WiFi.isConnected()) return;  // joined another network
+          if (WiFi.isConnected()) return;  // Back reconnected to the saved one
+          break;                           // redraw this screen
+        }
+      }
+      delay(20);
+    }
+    if (!retry) continue;
+    last = trySaved(tft, ssid, pass);
+    if (last == ConnResult::Ok) return;
+  }
+}
+}  // namespace
+
 void connectBlocking(TFT_eSPI& tft) {
   WiFi.persistent(false);  // we store credentials ourselves (Preferences)
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
 
   String ssid, pass;
-  if (loadCreds(ssid, pass)) {
-    if (connectWithProgress(tft, ssid, pass, 15000) == ConnResult::Ok) return;
+  if (!loadCreds(ssid, pass)) {
+    runPicker(tft);  // first setup: nothing saved yet
+    return;
   }
-  runPicker(tft);
+  ConnResult r = trySaved(tft, ssid, pass);
+  if (r != ConnResult::Ok) savedNetworkDown(tft, ssid, pass, r);
 }
 
 }  // namespace wifiui

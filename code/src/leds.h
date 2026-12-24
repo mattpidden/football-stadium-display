@@ -33,7 +33,7 @@ void begin();
 // What shows when no effect is running. Setting the same base again doesn't
 // restart it (so a marquee keeps chasing smoothly across redraws).
 void base(Fx fx, uint16_t a = 0, uint16_t b = 0, uint16_t period = 0, bool rev = false);
-// No game on: stand off, field sidelines dim white.
+// No game on: stand and field sidelines both a faint white (10/255).
 void off();
 // Starts an effect now (replacing any running one). It runs until done().
 void play(Fx fx, uint16_t a = 0, uint16_t b = 0, uint16_t period = 0, bool rev = false);
