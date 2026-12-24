@@ -1,8 +1,19 @@
 # Football Stadium Display
 
+![The stadium display on a desk, showing a live game](docs/images/hero.jpg)
+
 A desk-sized American football stadium that follows your teams. A 4" touchscreen shows countdowns to the next games and live scores. LED strips light up the field and the stands. During a game, the field LEDs show the line of scrimmage and the first-down line, and the stands put on a light show when your team scores.
 
 It covers NFL and college football, using ESPN's public scoreboard data.
+
+**[Build your own: read the assembly guide](docs/assembly-guide.md)**
+
+| | |
+| --- | --- |
+| ![Lit up in a dark room](docs/images/night.jpg) | ![Side view on the desk brackets](docs/images/profile.jpg) |
+| ![Line of scrimmage and first-down LEDs](docs/images/field-lights.jpg) | ![Goalpost and end zone](docs/images/goalpost.jpg) |
+
+*Images are renders of the CAD model with an example game on the screen.*
 
 ## Features
 
@@ -53,7 +64,15 @@ The aluminium and clear acrylic parts are cut by [SendCutSend](https://sendcutse
 - https://www.amazon.com/dp/B0DFCHWTXK
 - Aluminium and acrylic: [SendCutSend](https://sendcutsend.com/)
 
+## Assembly
+
+The [assembly guide](docs/assembly-guide.md) goes through the build step by step, with a picture for each stage and a full list of parts and quantities.
+
+![Exploded view of the stadium](docs/images/exploded.png)
+
 ## Wiring
+
+![Wiring overview](docs/images/wiring.svg)
 
 | LED strip | ESP32 pin |
 | --- | --- |

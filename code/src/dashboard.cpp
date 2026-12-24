@@ -202,8 +202,10 @@ void drawMainCard(TFT_eSPI& tft) {
   memo = MainMemo();
 
   if (!d.loaded) {
-    drawCentered(tft, d.message.length() ? d.message : "Loading " + String(f.name) + "...",
-                 m.y + m.h / 2, 4, col::muted, col::card);
+    // Centred in the card (not the screen), wrapped to fit it.
+    String msg = d.message.length() ? d.message : "Loading " + String(f.name) + "...";
+    int top = m.y + m.h / 2 - (tft.textWidth(msg, 4) <= m.w - 32 ? 13 : 27);  // 1 or 2 lines
+    drawWrapped(tft, msg, cx, top, m.w - 32, 4, 28, 2, col::muted, col::card);
     return;
   }
 
@@ -215,7 +217,7 @@ void drawMainCard(TFT_eSPI& tft) {
     String name = String(f.name) + (d.record.length() ? " (" + d.record + ")" : "");
     tft.drawString(fitText(tft, name, m.w - 20, 4), cx, ly + BIG + 24, 4);
     tft.setTextColor(col::muted, col::card);
-    tft.drawString(d.message, cx, ly + BIG + 64, 4);
+    tft.drawString(fitText(tft, d.message, m.w - 20, 4), cx, ly + BIG + 64, 4);
     return;
   }
 
