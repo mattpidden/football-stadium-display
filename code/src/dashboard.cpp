@@ -1,6 +1,7 @@
 #include "dashboard.h"
 
 #include "console.h"
+#include "ota.h"
 #include "demo.h"
 #include "espn.h"
 #include "leds.h"
@@ -404,6 +405,7 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
     refresh(i);
     lastSig[i] = signature(data[i]);
   }
+  ota::markGood();  // schedules loaded: a freshly installed update works
   // Go straight to the right screen, without flashing the dashboard first:
   // a live favourite -> the live view (its loading screen, then the game),
   // kickoff soon -> the game-day screen (drawn on the first loop pass).
@@ -414,6 +416,10 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   } else if (pregameSnoozed || pregameFav() < 0) {
     drawAll(tft);
   }
+}
+
+bool dashboardQuiet() {
+  return gFavs && !live::active() && liveFav() < 0 && pregameFav() < 0;
 }
 
 void dashboardResume(TFT_eSPI& tft) {

@@ -1,0 +1,53 @@
+# Publishes a firmware update: push a tag "v<N>" matching FW_VERSION in
+# code/src/version.h, and this builds it and attaches firmware.bin to a
+# GitHub release. Boards install it overnight.
+#
+#   (bump FW_VERSION in code/src/version.h, commit, push)
+#   git tag v2 && git push origin v2
+name: Release firmware
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: code
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('code/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Check the tag matches version.h
+        run: |
+          v=$(grep -E '^#define FW_VERSION' src/version.h | awk '{print $3}')
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag is $GITHUB_REF_NAME but code/src/version.h says FW_VERSION $v"
+            exit 1
+          fi
+
+      - name: Build
+        run: pio run -e esp32-display
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp .pio/build/esp32-display/firmware.bin firmware.bin
+          gh release create "$GITHUB_REF_NAME" firmware.bin --title "$GITHUB_REF_NAME" --generate-notes

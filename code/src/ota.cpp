@@ -1,0 +1,293 @@
+#include "ota.h"
+
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <StreamUtils.h>
+#include <Update.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <esp_ota_ops.h>
+#include <esp_timer.h>
+#include <mbedtls/sha256.h>
+
+#include "leds.h"
+#include "ota_certs.h"
+#include "time_util.h"
+#include "ui.h"
+
+// The app confirms a new version itself (markGood), instead of the Arduino
+// core confirming it as soon as it starts: if it crashes before then, the
+// bootloader goes back to the previous version.
+extern "C" bool verifyRollbackLater() { return true; }
+
+namespace ota {
+namespace {
+
+const char* const REPO = "mattpidden/football-stadium-display";
+const char* const ASSET = "firmware.bin";
+const char* const AGENT = "stadium-display";  // GitHub's API wants a User-Agent
+constexpr uint32_t CONFIRM_AFTER_US = 2 * 60 * 1000000ULL;  // 2 min running = good
+
+esp_timer_handle_t confirmTimer = nullptr;
+int checkedDay = -1;  // day of the year of the last nightly check
+
+bool pendingVerify() {
+  esp_ota_img_states_t st;
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  return running && esp_ota_get_state_partition(running, &st) == ESP_OK &&
+         st == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+void secureClient(WiFiClientSecure& c) {
+  c.setCACert(OTA_ROOT_CAS);  // GitHub only, certificate checked
+  c.setTimeout(20);
+}
+
+void githubHeaders(HTTPClient& http, const char* accept) {
+  http.setUserAgent(AGENT);
+  http.addHeader("Accept", accept);
+  http.addHeader("X-GitHub-Api-Version", "2022-11-28");
+}
+
+// Progress screen.
+constexpr int BAR_X = 60, BAR_Y = 244, BAR_W = SCREEN_W - 120, BAR_H = 18;
+void drawProgress(TFT_eSPI& tft, size_t done, size_t total) {
+  int w = total ? (int)((uint64_t)BAR_W * done / total) : 0;
+  tft.fillRoundRect(BAR_X, BAR_Y, max(w, BAR_H), BAR_H, BAR_H / 2, col::accent);
+  char pct[8];
+  snprintf(pct, sizeof pct, "%d%%", total ? (int)(100 * (uint64_t)done / total) : 0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(col::text, col::bg);
+  tft.drawString(String("  ") + pct + "  ", SCREEN_W / 2, BAR_Y + 38, 2);
+}
+
+}  // namespace
+
+int version() { return FW_VERSION; }
+
+void bootCheck() {
+  const esp_partition_t* p = esp_ota_get_running_partition();
+  Serial.printf("[ota] version %d, running from %s\n", FW_VERSION, p ? p->label : "?");
+  if (!pendingVerify()) return;
+  Serial.println("[ota] new version: confirming it once it's been running for 2 min");
+  esp_timer_create_args_t args = {};
+  args.callback = [](void*) { markGood(); };
+  args.name = "ota-confirm";
+  if (esp_timer_create(&args, &confirmTimer) == ESP_OK)
+    esp_timer_start_once(confirmTimer, CONFIRM_AFTER_US);
+}
+
+void markGood() {
+  if (!pendingVerify()) return;
+  if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
+    Serial.printf("[ota] version %d confirmed\n", FW_VERSION);
+}
+
+Release latest() {
+  Release r;
+  if (WiFi.status() != WL_CONNECTED) {
+    r.error = "No Wi-Fi";
+    return r;
+  }
+  WiFiClientSecure client;
+  secureClient(client);
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(15000);
+  String url = String("https://api.github.com/repos/") + REPO + "/releases/latest";
+  if (!http.begin(client, url)) {
+    r.error = "Couldn't reach GitHub";
+    return r;
+  }
+  githubHeaders(http, "application/vnd.github+json");
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    http.end();
+    if (code == 404) r.error = "No releases yet";
+    else if (code == 403 || code == 429) r.error = "GitHub is busy, try again later";
+    else r.error = code < 0 ? String("Connection failed (") + code + ")" : "GitHub said HTTP " + String(code);
+    Serial.printf("[ota] check: %s\n", r.error.c_str());
+    return r;
+  }
+
+  JsonDocument filter;
+  filter["tag_name"] = true;
+  filter["body"] = true;
+  JsonObject fa = filter["assets"][0].to<JsonObject>();
+  for (const char* k : {"name", "url", "size", "digest"}) fa[k] = true;
+  JsonDocument doc;
+  ReadBufferingStream stream(http.getStream(), 512);
+  DeserializationError err = deserializeJson(doc, stream, DeserializationOption::Filter(filter));
+  http.end();
+  if (err) {
+    r.error = String("Bad reply from GitHub (") + err.c_str() + ")";
+    return r;
+  }
+
+  r.tag = doc["tag_name"] | "";
+  String t = r.tag;
+  if (t.startsWith("v") || t.startsWith("V")) t.remove(0, 1);
+  r.version = t.toInt();
+  r.notes = doc["body"] | "";
+  if (r.notes.length() > 300) r.notes = r.notes.substring(0, 297) + "...";
+  for (JsonVariantConst a : doc["assets"].as<JsonArrayConst>()) {
+    if (strcmp(a["name"] | "", ASSET) != 0) continue;
+    r.assetUrl = a["url"] | "";
+    r.size = a["size"] | 0;
+    String dig = a["digest"] | "";
+    if (dig.startsWith("sha256:")) r.sha256 = dig.substring(7);
+  }
+  if (r.version <= 0) r.error = "Release tag \"" + r.tag + "\" isn't v<number>";
+  else if (r.assetUrl.isEmpty()) r.error = r.tag + " has no " + ASSET;
+  else r.ok = true;
+  Serial.printf("[ota] latest release %s (version %d), running %d%s%s\n", r.tag.c_str(), r.version,
+                FW_VERSION, r.ok ? "" : ": ", r.error.c_str());
+  return r;
+}
+
+bool install(TFT_eSPI& tft, const Release& r, String& error) {
+  if (!r.ok) {
+    error = r.error;
+    return false;
+  }
+  leds::off();
+  showLoading(tft, "Installing update", "Version " + String(r.version) + "  -  please don't unplug");
+  tft.drawRoundRect(BAR_X - 2, BAR_Y - 2, BAR_W + 4, BAR_H + 4, BAR_H / 2 + 2, col::muted);
+  drawProgress(tft, 0, 1);
+
+  // 1. GitHub's asset API answers with a redirect to a short-lived download
+  //    link on release-assets.githubusercontent.com.
+  String location;
+  {
+    WiFiClientSecure client;
+    secureClient(client);
+    HTTPClient http;
+    http.setTimeout(15000);
+    if (!http.begin(client, r.assetUrl)) {
+      error = "Couldn't reach GitHub";
+      return false;
+    }
+    githubHeaders(http, "application/octet-stream");
+    const char* keep[] = {"Location"};
+    http.collectHeaders(keep, 1);
+    int code = http.GET();
+    location = http.header("Location");
+    http.end();
+    if (code != 302 && code != 301 && code != 307) {
+      error = "Download link: HTTP " + String(code);
+      return false;
+    }
+  }
+
+  // 2. Download straight into the spare app slot.
+  WiFiClientSecure client;
+  secureClient(client);
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(20000);
+  if (location.isEmpty() || !http.begin(client, location)) {
+    error = "No download link";
+    return false;
+  }
+  http.setUserAgent(AGENT);
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    http.end();
+    error = "Download: HTTP " + String(code);
+    return false;
+  }
+  int len = http.getSize();
+  size_t total = len > 0 ? (size_t)len : r.size;
+  if (!Update.begin(total ? total : UPDATE_SIZE_UNKNOWN)) {
+    http.end();
+    error = String("Can't start: ") + Update.errorString();
+    return false;
+  }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts_ret(&sha, 0);
+  static uint8_t buf[4096];
+  WiFiClient* s = http.getStreamPtr();
+  size_t got = 0;
+  uint32_t lastData = millis(), lastDraw = 0;
+  bool failed = false;
+  while (total == 0 || got < total) {
+    int avail = s->available();
+    if (avail <= 0) {
+      if (!s->connected() && avail <= 0) break;
+      if (millis() - lastData > 20000) {
+        error = "Download stalled";
+        failed = true;
+        break;
+      }
+      delay(2);
+      continue;
+    }
+    int n = s->read(buf, min((size_t)avail, sizeof buf));
+    if (n <= 0) continue;
+    lastData = millis();
+    mbedtls_sha256_update_ret(&sha, buf, n);
+    if (Update.write(buf, n) != (size_t)n) {
+      error = String("Write failed: ") + Update.errorString();
+      failed = true;
+      break;
+    }
+    got += n;
+    if (millis() - lastDraw > 250) {
+      lastDraw = millis();
+      drawProgress(tft, got, total);
+    }
+  }
+  http.end();
+  uint8_t digest[32];
+  mbedtls_sha256_finish_ret(&sha, digest);
+  mbedtls_sha256_free(&sha);
+
+  if (!failed && total && got != total) {
+    error = "Download cut short (" + String((unsigned)got) + " of " + String((unsigned)total) + " bytes)";
+    failed = true;
+  }
+  if (!failed && r.sha256.length()) {
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", digest[i]);
+    if (!r.sha256.equalsIgnoreCase(hex)) {
+      error = "Checksum didn't match";
+      failed = true;
+    }
+  }
+  if (failed) {
+    Update.abort();
+    Serial.printf("[ota] install failed: %s\n", error.c_str());
+    return false;
+  }
+  // end() also checks the image itself and points the bootloader at it.
+  if (!Update.end(true)) {
+    error = String("Not installed: ") + Update.errorString();
+    Serial.printf("[ota] install failed: %s\n", error.c_str());
+    return false;
+  }
+  drawProgress(tft, total, total);
+  Serial.printf("[ota] installed version %d (%u bytes), restarting\n", r.version, (unsigned)got);
+  drawCentered(tft, "Installed! Restarting...", 300, 4, col::accent, col::bg);
+  delay(1500);
+  ESP.restart();
+  return true;  // not reached
+}
+
+bool tick(TFT_eSPI& tft, bool quiet) {
+  if (!quiet || !timeIsSet() || WiFi.status() != WL_CONNECTED) return false;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  if (lt.tm_hour != 3 || lt.tm_yday == checkedDay) return false;
+  checkedDay = lt.tm_yday;
+  Release r = latest();
+  if (!r.newer()) return false;
+  String error;
+  install(tft, r, error);  // restarts if it worked
+  // It didn't: stay on this version and try again tomorrow night.
+  return true;
+}
+
+}  // namespace ota

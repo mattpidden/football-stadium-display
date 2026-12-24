@@ -7,6 +7,7 @@
 #include "favs.h"
 #include "leds.h"
 #include "logos.h"
+#include "ota.h"
 #include "picker.h"
 #include "settings.h"
 #include "time_util.h"
@@ -79,6 +80,7 @@ void runSelfTest() {
 
 void setup() {
   Serial.begin(115200);
+  ota::bootCheck();  // after an update: confirm it once it's running fine
   leds::begin();  // field white, stand dark
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
@@ -115,5 +117,6 @@ void loop() {
     if (reload) dashboardBegin(tft, favs);  // fetches every favourite again
     else dashboardResume(tft);              // just redraw what we had
   }
+  if (ota::tick(tft, dashboardQuiet())) dashboardResume(tft);  // nightly update check
   delay(5);
 }

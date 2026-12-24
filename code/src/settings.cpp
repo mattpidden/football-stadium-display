@@ -5,6 +5,7 @@
 #include "demo.h"
 #include "fieldcal.h"
 #include "logos.h"
+#include "ota.h"
 #include "picker.h"
 #include "touch.h"
 #include "ui.h"
@@ -91,6 +92,68 @@ void runDelayPicker(TFT_eSPI& tft) {
   }
 }
 
+// Field LEDs: the two calibrations.
+void runFieldMenu(TFT_eSPI& tft) {
+  const Rect bSides{40, 70, 400, 90}, bYards{40, 178, 400, 90};
+  for (;;) {
+    tft.fillScreen(col::bg);
+    drawHeader(tft, "Field LEDs", "Back");
+    for (int i = 0; i < 2; i++) {
+      const Rect& r = i ? bYards : bSides;
+      tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, col::panelHi);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(col::text);
+      tft.drawString(i ? "Yard lines" : "Strip corners", r.x + r.w / 2, r.y + 32, 4);
+      tft.setTextColor(col::muted);
+      tft.drawString(i ? "Line the LEDs up with the painted lines" : "Which LEDs are on each side of the field",
+                     r.x + r.w / 2, r.y + 64, 2);
+    }
+    TouchPoint p = waitTap();
+    if (BACK_TAP.contains(p.x, p.y)) return;
+    if (bSides.contains(p.x, p.y)) runFieldCalibration(tft);
+    else if (bYards.contains(p.x, p.y)) runYardCalibration(tft);
+  }
+}
+
+// Software update: this version, check now, install.
+void runUpdateScreen(TFT_eSPI& tft) {
+  const Rect bCheck{90, 136, 300, 50}, bInstall{140, 262, 200, 46};
+  ota::Release rel;
+  bool checked = false;
+  for (;;) {
+    tft.fillScreen(col::bg);
+    drawHeader(tft, "Software update", "Back");
+    drawCentered(tft, "This board: version " + String(ota::version()), 70, 4, col::text, col::bg);
+    drawWrapped(tft, "Updates install by themselves overnight (3-4 am) when no game is on or coming up.",
+                SCREEN_W / 2, 98, SCREEN_W - 60, 2, 17, 2, col::muted, col::bg);
+    drawButton(tft, bCheck, "Check for updates", col::panelHi, col::text, 4);
+    if (checked) {
+      if (!rel.ok) {
+        drawWrapped(tft, rel.error, SCREEN_W / 2, 206, SCREEN_W - 40, 2, 18, 3, col::danger, col::bg);
+      } else if (rel.newer()) {
+        drawCentered(tft, "Version " + String(rel.version) + " is available", 210, 4, col::accent, col::bg);
+        if (rel.notes.length())
+          drawWrapped(tft, rel.notes, SCREEN_W / 2, 232, SCREEN_W - 40, 2, 15, 1, col::muted, col::bg);
+        drawButton(tft, bInstall, "Install now", col::accent, col::text, 4);
+      } else {
+        drawCentered(tft, "You're up to date (latest is " + rel.tag + ")", 214, 4, col::text, col::bg);
+      }
+    }
+    TouchPoint p = waitTap();
+    if (BACK_TAP.contains(p.x, p.y)) return;
+    if (bCheck.contains(p.x, p.y)) {
+      showLoading(tft, "Calling the front office", "Checking GitHub for updates");
+      rel = ota::latest();
+      checked = true;
+    } else if (checked && rel.newer() && bInstall.contains(p.x, p.y)) {
+      String error;
+      ota::install(tft, rel, error);  // restarts if it worked
+      showMessage(tft, "Update didn't install", error + "\nStill running version " + String(ota::version()) + ".",
+                  col::danger);
+    }
+  }
+}
+
 bool runSettings(TFT_eSPI& tft, Favs& favs) {
   const Favs before = favs;
   bool logosCleared = false;
@@ -99,7 +162,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
   };
   const Rect bTeams = cell(0), bTz = cell(1), bWifi = cell(2), bCal = cell(3);
   const Rect bFlip = cell(4), bLogos = cell(5), bDelay = cell(6), bPreview = cell(7);
-  const Rect bField = cell(8), bYards = cell(9);
+  const Rect bField = cell(8), bUpdate = cell(9);
 
   for (;;) {
     tft.fillScreen(col::bg);
@@ -119,7 +182,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     drawButton(tft, bDelay, delay.c_str(), col::panelHi, col::text, 4);
     drawButton(tft, bPreview, "Preview screens", col::accent, col::text, 4);
     drawButton(tft, bField, "Field LEDs", col::panelHi, col::text, 4);
-    drawButton(tft, bYards, "Yard lines", col::panelHi, col::text, 4);
+    drawButton(tft, bUpdate, "Software update", col::panelHi, col::text, 4);
 
     TouchPoint p = waitTap();
     if (BACK_TAP.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
@@ -128,8 +191,8 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     else if (bWifi.contains(p.x, p.y)) wifiui::runPicker(tft, true);
     else if (bCal.contains(p.x, p.y)) touchCalibrate(tft);
     else if (bDelay.contains(p.x, p.y)) runDelayPicker(tft);
-    else if (bField.contains(p.x, p.y)) runFieldCalibration(tft);
-    else if (bYards.contains(p.x, p.y)) runYardCalibration(tft);
+    else if (bField.contains(p.x, p.y)) runFieldMenu(tft);
+    else if (bUpdate.contains(p.x, p.y)) runUpdateScreen(tft);
     else if (bFlip.contains(p.x, p.y)) {
       int r = tft.getRotation() == 3 ? 1 : 3;  // 180 degrees
       saveRotation(r);
