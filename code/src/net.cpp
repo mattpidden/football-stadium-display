@@ -8,7 +8,11 @@
 // Note: certificates aren't verified (setInsecure). Fine for read-only public
 // sports data; nothing secret is sent.
 
-bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter) {
+namespace {
+// One attempt. Returns false with `retry` set for connection-level failures
+// (timeouts, refused, TLS), which are worth one more go.
+bool fetchOnce(const String& url, JsonDocument& doc, const JsonDocument& filter, bool& retry) {
+  retry = false;
   if (WiFi.status() != WL_CONNECTED) return false;
   WiFiClientSecure client;
   client.setInsecure();
@@ -22,6 +26,7 @@ bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter)
   if (code != HTTP_CODE_OK) {
     Serial.printf("[net] %s -> HTTP %d\n", url.c_str(), code);
     http.end();
+    retry = code < 0;
     return false;
   }
 
@@ -35,6 +40,16 @@ bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter)
                 err.c_str(), (unsigned)measureJson(doc), millis() - t0,
                 ESP.getFreeHeap());
   return !err;
+}
+}  // namespace
+
+bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter) {
+  bool retry;
+  if (fetchOnce(url, doc, filter, retry)) return true;
+  if (!retry) return false;
+  delay(500);
+  doc.clear();
+  return fetchOnce(url, doc, filter, retry);
 }
 
 uint8_t* fetchBytes(const String& url, size_t& len, size_t maxLen, int& httpCode) {

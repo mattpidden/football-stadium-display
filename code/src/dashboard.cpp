@@ -338,7 +338,7 @@ void ensureLogos(int i) {
 void scheduleNext(int i, bool ok) {
   const Game& g = data[i].game;
   uint32_t wait;
-  if (!ok) wait = 60 * 1000;
+  if (!ok) wait = data[i].loaded ? 60 * 1000 : 20 * 1000;  // nothing on screen yet: retry sooner
   else if (g.valid && g.state == "in") wait = 60 * 1000;  // live view polls its own game
   else if (g.valid && g.state == "pre" && timeIsSet() && secsUntil(g) < 15 * 60) wait = 60 * 1000;
   else if (g.valid && g.state == "post") wait = 5 * 60 * 1000;
