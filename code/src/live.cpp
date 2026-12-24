@@ -129,7 +129,7 @@ void drawTeamBlock(TFT_eSPI& tft, const LiveData& d, bool home) {
   tft.fillRect(x0, HDR_H + 2, SCREEN_W / 2, 125, col::bg);  // to y 164
 
   int logoX = home ? SCREEN_W - 106 : 10;
-  drawLogo(tft, t.logo, logoX, 46, 96, t.abbr);
+  drawLogo(tft, t.logo, logoX, 46, 96, t.abbr, true);  // straight on the background
   int tx = home ? SCREEN_W - 114 : 114;
   uint8_t datum = home ? TR_DATUM : TL_DATUM;
 
@@ -342,8 +342,8 @@ void drawLiveScreen(TFT_eSPI& tft, const LiveData& d, bool full) {
 namespace {
 
 void drawScoreStrip(TFT_eSPI& tft, const LiveData& d, int y) {
-  drawLogo(tft, d.away.logo, 24, y, 40, d.away.abbr);
-  drawLogo(tft, d.home.logo, SCREEN_W - 64, y, 40, d.home.abbr);
+  drawLogo(tft, d.away.logo, 24, y, 40, d.away.abbr, true);
+  drawLogo(tft, d.home.logo, SCREEN_W - 64, y, 40, d.home.abbr, true);
   tft.setTextColor(col::text, col::bg);
   tft.setTextDatum(ML_DATUM);
   tft.drawString(d.away.abbr, 74, y + 21, 4);
@@ -842,6 +842,7 @@ void detectEvents(TFT_eSPI& tft, const LiveData& prev, const LiveData& d) {
     bool defenceHome = d.possession == d.home.id;
     if (celebrates(d, defenceHome)) {
       fx::turnoverOnDowns(tft, d, defenceHome);
+      fx::defensiveStop(tft, defenceHome ? d.home : d.away, loreFor(d, defenceHome));
       needsFull = true;
     }
     return;
@@ -852,6 +853,8 @@ void detectEvents(TFT_eSPI& tft, const LiveData& prev, const LiveData& d) {
   if (hit) {
     if (celebrates(d, benefitHome)) {
       fx::banner(tft, hit, benefitColor, true);
+      if (t == "sack")  // the Texans' bulls (not the Cougar paw: that's for takeaways)
+        fx::defensiveStop(tft, benefitHome ? d.home : d.away, loreFor(d, benefitHome), true);
       needsFull = true;
     }
     return;
@@ -912,10 +915,11 @@ void poll() {
     nextPoll = millis() + 15000;
     return;
   }
-  for (int size : {96, 40}) {
-    ensureLogo(d.away.logo, size);
-    ensureLogo(d.home.logo, size);
-  }
+  for (int size : {96, 40})
+    for (bool onBg : {false, true}) {  // on cards / plates, and straight on the background
+      ensureLogo(d.away.logo, size, onBg);
+      ensureLogo(d.home.logo, size, onBg);
+    }
   bool half = d.statusName == "STATUS_HALFTIME";
   nextPoll = millis() + (d.state == "post" ? 5 * 60000 : half ? HALFTIME_POLL_MS : POLL_MS);
   if (pending.size() >= 16) pending.pop_front();
@@ -940,7 +944,7 @@ void process(TFT_eSPI& tft, const LiveData& in, uint32_t at, bool late) {
   if (!contains(welcomed, eventId)) {
     welcomed.push_back(eventId);
     if (d.state == "in" && d.period == 1 && clockSecs(d.clock) >= 12 * 60) {
-      fx::welcome(tft, d);
+      fx::welcome(tft, d, loreFor(d, true));  // home team's kickoff line, e.g. "GO COOGS!"
       needsFull = true;
     }
   }

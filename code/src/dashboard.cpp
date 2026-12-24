@@ -222,6 +222,10 @@ void drawMainCard(TFT_eSPI& tft) {
   // shadow in our team's colour.
   String label = g.label.length() ? g.label : String("NEXT GAME");
   label.toUpperCase();
+  // "CFP QUARTERFINAL - VRBO FIESTA BOWL" is too long: keep the round, drop
+  // the bowl (the stadium is on the card's bottom line anyway).
+  int dash = label.indexOf(" - ");
+  if (dash > 0 && !fx::bigTextFits(tft, label, m.w - 100)) label = label.substring(0, dash);
   uint16_t teamC = fx::vivid(d.color, col::accent);
   fx::bigText(tft, label, cx, m.y + 24, m.w - 100, TFT_WHITE, 2, teamC, 2);
 

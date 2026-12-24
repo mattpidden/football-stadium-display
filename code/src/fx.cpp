@@ -431,6 +431,113 @@ bool callResponse(TFT_eSPI& tft, const char* call, const char* resp, uint16_t c1
   return false;
 }
 
+// "BATTLE RED!": the shout flashing on the team colour.
+bool shout(TFT_eSPI& tft, const char* text, uint16_t c1, uint16_t c2) {
+  leds::play(leds::Fx::Blink, c1, WHITE, 170);
+  tft.fillScreen(c1);
+  if (flashTitle(tft, text, SCREEN_H / 2, standOut(c2, c1, {WHITE, BLACK}))) return true;
+  return wait(900);
+}
+
+// The Cougar paw: a raised hand with the ring finger held down by the thumb.
+bool pawsUp(TFT_eSPI& tft, const LiveTeam& t) {
+  uint16_t c1 = vivid(t), c2 = secondary(t, c1);
+  uint16_t bg = lum(c2) < 110 ? c2 : mix(c1, BLACK, 0.55f);
+  const uint16_t SKIN = WHITE, LINE = rgb(190, 190, 190);
+  const uint16_t shadow = standOut(c1, bg, {BLACK});
+  leds::play(leds::Fx::Pulse, WHITE, c1, 500);
+  tft.fillScreen(bg);
+  const int PX = 54, PY = 176, PW = 136, PH = 118, FW = 28, GAP = 8;
+  const int heights[4] = {104, 124, 0, 86};  // index, middle, ring (down), pinky
+  auto palm = [&](bool withShadow) {
+    if (withShadow) tft.fillRoundRect(PX + 7, PY + 7, PW, PH, 22, shadow);
+    tft.fillRoundRect(PX, PY, PW, PH, 22, SKIN);
+  };
+  palm(true);
+  for (int f = 0; f < 4; f++) {
+    int fx0 = PX + f * (FW + GAP);
+    if (heights[f] == 0) {  // the ring finger, folded down: just a knuckle
+      tft.fillRoundRect(fx0, PY - 10, FW, 34, FW / 2, SKIN);
+      continue;
+    }
+    for (int s = 1; s <= 6; s++) {
+      int hh = heights[f] * s / 6 + 24;
+      tft.fillRoundRect(fx0 + 7, PY + 24 - hh + 7, FW, hh, FW / 2, shadow);
+      tft.fillRoundRect(fx0, PY + 24 - hh, FW, hh, FW / 2, SKIN);
+      palm(false);
+      delay(16);
+    }
+  }
+  // The thumb comes across and holds the ring finger down.
+  int ringX = PX + 2 * (FW + GAP);
+  for (int w = 20; w <= ringX + FW - PX - 6; w += 12) {
+    tft.fillRoundRect(PX + 6, PY + 18, w, 30, 15, LINE);
+    tft.fillRoundRect(PX + 6, PY + 16, w - 2, 28, 14, SKIN);
+    delay(20);
+  }
+  if (wait(200)) return true;
+  leds::play(leds::Fx::Blink, c1, WHITE, 200);
+  bigText(tft, "PAWS", 340, 110, 250, WHITE, 3, BLACK, 0);
+  if (wait(250)) return true;
+  bigText(tft, "UP!", 340, 196, 250, standOut(c1, bg, {WHITE}), 4, BLACK, 0);
+  if (wait(250)) return true;
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(WHITE, bg);
+  tft.drawString("GO COOGS!", 340, 262, 4);
+  leds::play(leds::Fx::Solid, c1);
+  return wait(2000);
+}
+
+// One bull's head, horns up, for the parade.
+void bull(TFT_eSPI& tft, int x, int y, uint16_t head, uint16_t horn, uint16_t snout) {
+  for (int side : {-1, 1}) {  // horns: a curve of shrinking dots
+    for (int i = 0; i <= 10; i++) {
+      float t = i / 10.0f;
+      int hx = x + side * (12 + (int)(20 * t));
+      int hy = y - 6 - (int)(22 * t * t);
+      tft.fillCircle(hx, hy, 6 - (int)(4 * t), horn);
+    }
+  }
+  tft.fillRoundRect(x - 16, y - 12, 32, 30, 10, head);
+  tft.fillRoundRect(x - 11, y + 8, 22, 14, 7, snout);
+  tft.fillCircle(x - 5, y + 15, 2, head);
+  tft.fillCircle(x + 5, y + 15, 2, head);
+  tft.fillCircle(x - 7, y - 2, 3, WHITE);
+  tft.fillCircle(x + 7, y - 2, 3, WHITE);
+}
+
+// "BULLS ON PARADE!": a herd of bulls marches across the screen.
+bool bullsParade(TFT_eSPI& tft, const LiveTeam& t) {
+  uint16_t red = vivid(t);  // Texans: Battle Red (the navy primary is too dark)
+  uint16_t bg = lum(t.color) < 60 ? t.color : mix(red, BLACK, 0.7f);
+  uint16_t head = standOut(red, bg, {WHITE});
+  leds::play(leds::Fx::Chase, red, WHITE, 700);
+  tft.fillScreen(bg);
+  // The title stamps in.
+  tft.fillRect(0, 34, SCREEN_W, 80, WHITE);
+  delay(45);
+  tft.fillRect(0, 34, SCREEN_W, 80, bg);
+  bigText(tft, "BULLS ON PARADE!", SCREEN_W / 2, 74, SCREEN_W - 20, WHITE, 4, red);
+  // The parade: five bulls, bobbing as they march, left to right.
+  const int BAND_Y = 150, BAND_H = 110, N = 5, SPACING = 96;
+  for (int f = 0; f <= 44; f++) {
+    tft.fillRect(0, BAND_Y, SCREEN_W, BAND_H, bg);
+    int lead = -60 + f * 14;
+    for (int k = 0; k < N; k++) {
+      int x = lead - k * SPACING;
+      if (x < -50 || x > SCREEN_W + 50) continue;
+      int y = BAND_Y + 58 + (int)(6 * sinf((f + k * 2) * 0.9f));
+      bull(tft, x, y, head, WHITE, rgb(230, 200, 200));
+    }
+    if (wait(28)) return true;
+  }
+  String who = t.name + " DEFENSE";
+  who.toUpperCase();
+  drawCentered(tft, who, 292, 4, WHITE, bg);
+  leds::play(leds::Fx::Stripes, red, WHITE);
+  return wait(1600);
+}
+
 // A solid arrowhead pointing left or right.
 void arrow(TFT_eSPI& tft, int x, int y, bool right, uint16_t c) {
   int d = right ? 1 : -1;
@@ -460,14 +567,27 @@ void bigText(TFT_eSPI& tft, const String& s, int x, int y, int maxW, uint16_t fg
     }
   }
   tft.setFreeFont(f);
+  String text = s;
+  if (tft.textWidth(text) > maxW) {  // too long even at the smallest size
+    while (text.length() > 1 && tft.textWidth(text + "..") > maxW) text.remove(text.length() - 1);
+    text.trim();
+    text += "..";
+  }
   tft.setTextDatum(MC_DATUM);
   if (shadow) {
     tft.setTextColor(shadowColor);
-    tft.drawString(s, x + shadow, y + shadow);
+    tft.drawString(text, x + shadow, y + shadow);
   }
   tft.setTextColor(fg);
-  tft.drawString(s, x, y);
+  tft.drawString(text, x, y);
   tft.setTextFont(1);  // back to numbered fonts (clears the free font)
+}
+
+bool bigTextFits(TFT_eSPI& tft, const String& s, int maxW) {
+  tft.setFreeFont(FONTS[2]);
+  bool ok = tft.textWidth(s) <= maxW;
+  tft.setTextFont(1);
+  return ok;
 }
 
 void score(TFT_eSPI& tft, ScoreKind kind, const LiveData& d, bool homeScored,
@@ -508,6 +628,7 @@ void score(TFT_eSPI& tft, ScoreKind kind, const LiveData& d, bool homeScored,
     if (lore && lore->tdChant == teams::TdChant::CallResponse &&
         callResponse(tft, lore->chantA, lore->chantB, c1, c2))
       return;
+    if (lore && lore->tdChant == teams::TdChant::Shout && shout(tft, lore->chantA, c1, c2)) return;
   } else {
     strobe(tft, c1, c2, 5);
     stripes(tft, c1, c2, 10);
@@ -555,9 +676,16 @@ void takeaway(TFT_eSPI& tft, const LiveData& d, bool home, bool interception,
     if (interceptArc(tft, c1, chain ? "PICKED OFF!" : "INTERCEPTION!")) return;
   } else if (!chain) {
     banner(tft, "FUMBLE RECOVERED!", c1, true);
-    return;
   }
-  if (chain) turnoverChain(tft, c1, c2);
+  if (chain && turnoverChain(tft, c1, c2)) return;
+  defensiveStop(tft, t, lore);
+}
+
+void defensiveStop(TFT_eSPI& tft, const LiveTeam& t, const teams::Lore* lore, bool sack) {
+  if (!lore) return;
+  leds::Scope lights;
+  if (lore->pawSign && !sack) pawsUp(tft, t);
+  else if (lore->bullsOnParade) bullsParade(tft, t);
 }
 
 void turnoverOnDowns(TFT_eSPI& tft, const LiveData& d, bool defenceHome) {
@@ -723,7 +851,7 @@ void fourthQuarter(TFT_eSPI& tft, const LiveTeam& t, const char* lines) {
   wait(2600);
 }
 
-void welcome(TFT_eSPI& tft, const LiveData& d) {
+void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
   leds::Scope lights;  // stand LEDs back to normal when this ends
   uint16_t homeC = vivid(d.home);
   const uint16_t STEEL = rgb(60, 62, 72), FRAME = rgb(38, 40, 48), BEAM = rgb(52, 52, 38);
@@ -818,6 +946,14 @@ void welcome(TFT_eSPI& tft, const LiveData& d) {
   }
   leds::play(leds::Fx::Sparkle, homeC, awayLed);
   leds::fieldPlay(leds::FieldFx::Flood, 0, 0, 1500);
+  if (homeLore && homeLore->kickoffLine) {  // "IT'S FOOTBALL TIME IN HOUSTON!"
+    tft.fillRect(0, 186, SCREEN_W, 120, homeC);
+    uint16_t fg = textOn(homeC);
+    bigText(tft, homeLore->kickoffLine, SCREEN_W / 2, 246, SCREEN_W - 20, fg, 3,
+            fg == WHITE ? BLACK : WHITE, 1);
+    wait(2400);
+    return;
+  }
   wait(1500);
 }
 

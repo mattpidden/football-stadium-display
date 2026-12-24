@@ -18,8 +18,8 @@ const char* const SCENES[] = {
     "INT + chain",     "INT (no lore)",    "Sack/fumble/block",
     "Safety + 2-pt",   "Miami 1st down",   "Opp 3rd down",
     "4th quarter",     "Halftime",         "Final + roundup",
-    "Game day: MIA",   "Coogs touchdown",  "Game day: Coogs",
-    "Game day: Texans", "Texans win",      "Other banners",
+    "Game day: MIA",   "Coogs TD + paws",  "Game day: Coogs",
+    "Game day: Texans", "Texans: TD/sack/win", "Other banners",
     "Loading screens", "Turnover on downs", "Colours + stoppages",
 };
 
@@ -144,10 +144,11 @@ Favs demoFavs() {
 }
 
 void ensureLogos(const LiveData& d) {
-  for (int size : {96, 40}) {
-    ensureLogo(d.away.logo, size);
-    ensureLogo(d.home.logo, size);
-  }
+  for (int size : {96, 40})
+    for (bool onBg : {false, true}) {
+      ensureLogo(d.away.logo, size, onBg);
+      ensureLogo(d.home.logo, size, onBg);
+    }
 }
 
 // Runs the (animated) game-day screen until it's tapped.
@@ -388,6 +389,12 @@ void runPreviewScene(TFT_eSPI& tft, int scene) {
       drive(tft, c, "248", {{30, 1, 10, "1st & 10 at HOU 30"}, {66, 1, 10, "1st & 10 at TTU 34"}});
       fx::score(tft, fx::ScoreKind::Touchdown, c, true, coogsLore());
       live::drawLiveScreen(tft, c, true);
+      hold(tft);
+      // A Cougar interception: paws up.
+      c.lastPlayType = "Pass Interception Return";
+      c.lastPlayText = "B.Morton pass deep left INTERCEPTED by J.Jackson at the HOU 12.";
+      fx::takeaway(tft, c, true, true, coogsLore());
+      live::drawLiveScreen(tft, c, true);
       break;
     }
     case 17: {
@@ -405,6 +412,17 @@ void runPreviewScene(TFT_eSPI& tft, int scene) {
     case 19: {
       LiveData t = mockTexans();
       ensureLogos(t);
+      // Kickoff at NRG, a Texans touchdown (BATTLE RED!), a sack (bulls on parade), the win.
+      t.venue = "NRG Stadium";
+      fx::welcome(tft, t, texansLore());
+      t.possession = "34";
+      t.lastPlayType = "Passing Touchdown";
+      t.lastPlayText = "C.Stroud pass deep right to N.Collins for 41 yards, TOUCHDOWN.";
+      fx::score(tft, fx::ScoreKind::Touchdown, t, true, texansLore());
+      t.lastPlayType = "Sack";
+      t.lastPlayText = "D.Jones sacked by W.Anderson Jr. at the IND 22 for -8 yards.";
+      fx::banner(tft, "SACK!", fx::vivid(t.home), true);
+      fx::defensiveStop(tft, t.home, texansLore(), true);
       t.state = "post";
       t.statusName = "STATUS_FINAL";
       t.home.score = 24, t.away.score = 17;

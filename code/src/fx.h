@@ -44,7 +44,11 @@ void darkSide(TFT_eSPI& tft, const LiveTeam& opponent);
 // Four fingers up for the start of the 4th quarter. lines: "A|B|C".
 void fourthQuarter(TFT_eSPI& tft, const LiveTeam& t, const char* lines);
 // "WELCOME TO <STADIUM>", teams fly in, "KICKOFF!".
-void welcome(TFT_eSPI& tft, const LiveData& d);
+// homeLore: the home team's lore (if a favourite), for its kickoff line.
+void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore = nullptr);
+// A favourite's defensive stop with lore: the Cougar paw ("PAWS UP!") or the
+// Texans' bulls on parade. Does nothing for teams without either.
+void defensiveStop(TFT_eSPI& tft, const LiveTeam& t, const teams::Lore* lore, bool sack = false);
 // Curtains in both teams' colours + "HALFTIME".
 void halftimeIntro(TFT_eSPI& tft, const LiveData& d);
 // Full-time celebration for the winning team.
@@ -76,7 +80,10 @@ void teamPair(const LiveData& d, uint16_t& away, uint16_t& home);
 uint16_t textOn(uint16_t bg);
 // Big condensed "stadium" text (Anton font), centred at (x, y). Picks the
 // largest size (72/40/28 px) that fits maxW. Transparent background.
+// If it doesn't fit even at 28 px, it's cut short with "..".
 void bigText(TFT_eSPI& tft, const String& s, int x, int y, int maxW, uint16_t fg,
              int shadow = 0, uint16_t shadowColor = TFT_BLACK, int largest = 0);
+// True if bigText would fit `s` in maxW without cutting it short.
+bool bigTextFits(TFT_eSPI& tft, const String& s, int maxW);
 
 }  // namespace fx

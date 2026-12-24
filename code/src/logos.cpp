@@ -15,8 +15,9 @@ namespace {
 bool fsOk = false;
 const char* const DIR = "/logo";
 constexpr int MAX_SIZE = 128;
-// Card colour in PNGdec's 0x00BBGGRR order, for alpha blending.
-constexpr uint32_t BLEND_BG = ((uint32_t)col::cardB << 16) | ((uint32_t)col::cardG << 8) | col::cardR;
+// Card / background colour in PNGdec's 0x00BBGGRR order, for alpha blending.
+constexpr uint32_t BLEND_CARD = ((uint32_t)col::cardB << 16) | ((uint32_t)col::cardG << 8) | col::cardR;
+constexpr uint32_t BLEND_BG = (28u << 16) | (18u << 8) | 12u;  // col::bg = rgb(12, 18, 28)
 
 // LittleFS.exists() logs an error for every missing file; stat() is quiet.
 bool cached(const String& path) {
@@ -24,11 +25,11 @@ bool cached(const String& path) {
   return stat((String("/littlefs") + path).c_str(), &st) == 0;
 }
 
-String cachePath(const String& href, int size) {
+String cachePath(const String& href, int size, bool onBg) {
   uint32_t h = 5381;
   for (size_t i = 0; i < href.length(); i++) h = (h * 33) ^ (uint8_t)href[i];
   char buf[40];
-  snprintf(buf, sizeof(buf), "%s/%08lx_%d.bin", DIR, (unsigned long)h, size);
+  snprintf(buf, sizeof(buf), "%s/%08lx_%d%s.bin", DIR, (unsigned long)h, size, onBg ? "b" : "");
   return buf;
 }
 
@@ -45,12 +46,13 @@ String resizerUrl(const String& href, int size, bool dark) {
 struct DecodeCtx {
   PNG* png;
   fs::File* file;
+  uint32_t blend;
   uint16_t line[MAX_SIZE];
 };
 
 int onPngLine(PNGDRAW* d) {
   auto* ctx = (DecodeCtx*)d->pUser;
-  ctx->png->getLineAsRGB565(d, ctx->line, PNG_RGB565_BIG_ENDIAN, BLEND_BG);
+  ctx->png->getLineAsRGB565(d, ctx->line, PNG_RGB565_BIG_ENDIAN, ctx->blend);
   ctx->file->write((uint8_t*)ctx->line, d->iWidth * 2);
   return 1;
 }
@@ -75,9 +77,9 @@ void clearLogoCache() {
   for (auto& n : names) LittleFS.remove(n);
 }
 
-bool ensureLogo(const String& href, int size) {
+bool ensureLogo(const String& href, int size, bool onBg) {
   if (!fsOk || href.isEmpty() || size > MAX_SIZE) return false;
-  String path = cachePath(href, size);
+  String path = cachePath(href, size, onBg);
   if (cached(path)) return true;
   if (LittleFS.totalBytes() - LittleFS.usedBytes() < 64 * 1024) clearLogoCache();
 
@@ -100,7 +102,7 @@ bool ensureLogo(const String& href, int size) {
       if (f) {
         uint8_t hdr[2] = {(uint8_t)w, (uint8_t)h};
         f.write(hdr, 2);
-        DecodeCtx ctx{png, &f, {}};
+        DecodeCtx ctx{png, &f, onBg ? BLEND_BG : BLEND_CARD, {}};
         ok = png->decode(&ctx, 0) == PNG_SUCCESS;
         f.close();
         ok = ok && LittleFS.rename(tmp, path);
@@ -117,10 +119,10 @@ bool ensureLogo(const String& href, int size) {
 }
 
 void drawLogo(TFT_eSPI& tft, const String& href, int x, int y, int size,
-              const String& fallback) {
+              const String& fallback, bool onBg) {
   fs::File f;
   if (fsOk && !href.isEmpty()) {
-    String path = cachePath(href, size);
+    String path = cachePath(href, size, onBg);
     if (cached(path)) f = LittleFS.open(path, "r");
   }
   if (!f) {
@@ -134,7 +136,7 @@ void drawLogo(TFT_eSPI& tft, const String& href, int x, int y, int size,
   f.read(hdr, 2);
   int w = hdr[0], h = hdr[1];
   int ox = x + (size - w) / 2, oy = y + (size - h) / 2;
-  if (w < size || h < size) tft.fillRect(x, y, size, size, col::card);
+  if (w < size || h < size) tft.fillRect(x, y, size, size, onBg ? col::bg : col::card);
   uint16_t line[MAX_SIZE];
   for (int r = 0; r < h; r++) {
     if (f.read((uint8_t*)line, w * 2) != (size_t)w * 2) break;

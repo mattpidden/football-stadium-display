@@ -10,8 +10,8 @@ Scenes: 0 kickoff, 1 live midfield, 2 red zone (tap: opponent TD), 3 touchdown (
 4 field goal, 5 pick six, 6 interception + turnover chain, 7 interception
 (no lore), 8 sack/fumble/block, 9 safety + 2-pt, 10 Miami first down,
 11 opponent 3rd down, 12 4th quarter, 13 halftime, 14 final + roundup,
-15 game day Miami, 16 Coogs touchdown, 17 game day Coogs, 18 game day Texans,
-19 Texans win, 20 other banners, 21 loading screens (tap through), 22 turnover on downs, 23 colour clashes + stoppages.
+15 game day Miami, 16 Coogs touchdown + paws up, 17 game day Coogs, 18 game day Texans,
+19 Texans welcome/TD/sack/win, 20 other banners, 21 loading screens (tap through), 22 turnover on downs, 23 colour clashes + stoppages.
 A scene holds its last screen until tapped ("tap 1 1").
 
 Needs pyserial. PlatformIO's Python already has it:

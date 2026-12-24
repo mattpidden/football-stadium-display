@@ -19,10 +19,12 @@ const char* const MIAMI_FACTS[] = {
 const char* const COOGS_FACTS[] = {
     "Whose House? COOGS' HOUSE!",
     "The chant goes back to 1988, started by UH cheerleader Paul Pettit",
-    "Paws up! The Cougar hand sign took hold after the 1976 win over Texas",
+    "Paws up! Texas fans mocked Shasta's injured paw, so the Coogs made it their sign",
     "Andre Ware won the 1989 Heisman Trophy",
     "Cougar receiver Elmo Wright is credited with the first end zone dance",
-    "Shasta does push-ups for every Cougar point",
+    "The Cougar Fight Song dates from 1949, written by UH students Marion Ford and Forest Fountain",
+    "In 2002 The Oregonian ranked the Cougar Fight Song the 7th best in college football",
+    "The Spirit of Houston marching band plays the fight song at every game",
     "Go Coogs!",
 };
 
@@ -35,6 +37,9 @@ const char* const TEXANS_FACTS[] = {
     "Andre Johnson: the first Texan in the Hall of Fame (2024)",
     "C.J. Stroud: 2023 Offensive Rookie of the Year",
     "Toro, the Bull Pen Pep Band and the Texans Mariachi are fired up",
+    "Bulls on Parade: the rallying cry for every big Texans defensive stand",
+    "The Bull Pen in the north end zone stands for the whole game",
+    "It's Football Time in Houston: the Texans fight song, by Clay Walker",
 };
 
 #define N(a) (int)(sizeof(a) / sizeof(a[0]))
@@ -44,15 +49,17 @@ const Lore LORE[] = {
      TdChant::SpellOut, "CANES", "CANES!",
      /*firstDownCall*/ true, /*darkSideThirdDown*/ true,
      "THIS IS OUR|4TH|QUARTER", /*turnoverChain*/ true, /*pushUps*/ false, nullptr,
-     "It's great to be a Miami Hurricane!"},
+     "It's great to be a Miami Hurricane!", false, false, nullptr},
     {"college-football", "248", "HOUSTON", COOGS_FACTS, N(COOGS_FACTS),
      TdChant::CallResponse, "WHOSE HOUSE?", "COOGS' HOUSE!",
-     false, false, nullptr, false, /*pushUps*/ true, "Shasta",
-     "Whose House? COOGS' HOUSE!"},
+     false, false, nullptr, false, /*pushUps*/ false, nullptr,
+     "Whose House? COOGS' HOUSE!",
+     /*pawSign*/ true, /*bullsOnParade*/ false, /*kickoffLine*/ "GO COOGS!"},
     {"nfl", "34", "TEXANS", TEXANS_FACTS, N(TEXANS_FACTS),
-     TdChant::None, nullptr, nullptr,
+     TdChant::Shout, "BATTLE RED!", nullptr,
      false, false, nullptr, false, false, nullptr,
-     "Battle Red! Texans win!"},
+     "Battle Red! Texans win!",
+     /*pawSign*/ false, /*bullsOnParade*/ true, /*kickoffLine*/ "IT'S FOOTBALL TIME IN HOUSTON!"},
 };
 
 }  // namespace
