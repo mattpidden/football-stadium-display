@@ -13,7 +13,56 @@ It covers NFL and college football, using ESPN's public scoreboard data.
 | ![Lit up in a dark room](docs/images/night.jpg) | ![Side view on the desk brackets](docs/images/profile.jpg) |
 | ![Line of scrimmage and first-down LEDs](docs/images/field-lights.jpg) | ![Goalpost and end zone](docs/images/goalpost.jpg) |
 
-*Images are renders of the CAD model with an example game on the screen.*
+*The pictures above are renders of the CAD model with an example game on the screen. Photos of the finished display are below.*
+
+## The real build
+
+| | |
+| --- | --- |
+| ![The finished display lit in both teams' colours](docs/images/build/finished-live-game.jpg) | ![The finished display counting down to kickoff](docs/images/build/finished-game-day.jpg) |
+| Live game screen, with the stands in each team's colour | Game-day countdown, with the stands lit white |
+
+A drive and a touchdown, played from the built-in animation previews (contains flashing lights):
+
+[![A drive down the field ending in a touchdown light show](docs/images/build/touchdown-animation.gif)](docs/images/build/touchdown-animation.mp4)
+
+[Watch it in higher quality](docs/images/build/touchdown-animation.mp4)
+
+### How it came together
+
+Photos from 17 to 24 December 2026, in order.
+
+| | |
+| --- | --- |
+| ![Countdown screen running on the bare display board](docs/images/build/01-screen-prototype.jpg) | ![Printed stencils, turf and electronics on a desk](docs/images/build/02-stencils-and-turf.jpg) |
+| **1.** The countdown screen running on the bare board | **2.** Printed stencils, turf and the first electronics |
+| ![Turf laid on the white printed base](docs/images/build/03-printed-base.jpg) | ![LED strips being fitted around the field](docs/images/build/04-fitting-leds.jpg) |
+| **3.** Checking the turf against the printed base | **4.** Fitting the LED strip around the field, with dowels ready for the case |
+| ![The printed case with both LED strips in place](docs/images/build/05-case-and-led-strips.jpg) | ![Wiring behind the display](docs/images/build/06-wiring.jpg) |
+| **5.** The case on, with both LED strips in place | **6.** Power and data wiring behind the screen |
+| ![Painted end zone and yellow goalpost](docs/images/build/07-end-zone-and-goalpost.jpg) | ![Turf with freshly painted yard lines](docs/images/build/08-painting-the-field.jpg) |
+| **7.** Painted end zone, goalpost and stand spacers | **8.** Yard lines sprayed onto the turf through the stencil |
+| ![The display running with the field lit](docs/images/build/09-first-lights.jpg) | ![Aluminium stands around the field](docs/images/build/10-aluminium-stands.jpg) |
+| **9.** Screen and field lights running together | **10.** Aluminium stands fitted around the field |
+| ![Aluminium side panels on and the lid in its protective film](docs/images/build/11-side-panels-and-lid.jpg) | |
+| **11.** Aluminium side panels on, and the lid still in its protective film | |
+
+## The engineering behind it
+
+I took this from a blank page to a finished object, which meant working across four disciplines and making them fit together.
+
+| Discipline | What I did | Where to look |
+| --- | --- | --- |
+| **Embedded software** | Wrote the C++ firmware for the ESP32: a touchscreen interface, live data over Wi-Fi, and a separate FreeRTOS task that runs the lights at about 60 fps. Updates install over the air, are checked with SHA-256, and roll back by themselves if they fail. | [`code/src`](code/src), [`ota.cpp`](code/src/ota.cpp), [`leds.cpp`](code/src/leds.cpp) |
+| **Electrical** | Chose the parts and wired two addressable LED strips and the display to one 5 V supply, with a capacitor on the LED power and a resistor on each data line. The firmware caps the LEDs at 3 A. | [Wiring](#wiring), [`ledtest`](code/src/ledtest) |
+| **Mechanical** | Modelled the whole assembly in Fusion 360. The base and case are split into three printed parts each and lined up with dowels, and the aluminium and acrylic are drawn as flat parts for cutting. | [`cad`](cad), [Assembly guide](docs/assembly-guide.md) |
+| **Product design** | Designed the look, the screens and the light animations, plus stencils for painting the field. It sets up on its own screen, needs no app, and can delay itself to match your TV. | [Features](#features), [Owner's guide](docs/print/user-manual.pdf) |
+
+The interesting problems were where these meet:
+
+- **Lights that match the paint.** The LEDs are evenly spaced, but the yard lines are painted by hand. An on-screen calibration tool maps each 10-yard line to its nearest LED, so the first-down marker lands in the right place.
+- **Big data on a small chip.** The ESP32 has very little memory, so the game data is filtered as it arrives and only the fields the display needs are kept.
+- **Updates that can't spoil a game.** The display updates itself overnight, and only when no favourite is playing or about to kick off.
 
 ## Features
 
@@ -30,6 +79,8 @@ It covers NFL and college football, using ESPN's public scoreboard data.
 - **Over-the-air updates:** the display installs new releases from this repo by itself overnight.
 
 ## Parts
+
+![Every part laid out flat](docs/images/all-parts.jpg)
 
 ### Electronics
 

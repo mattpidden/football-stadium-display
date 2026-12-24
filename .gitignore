@@ -9,3 +9,6 @@
 # Python
 __pycache__/
 *.pyc
+
+# Full-size original photos and video (these contain GPS location)
+docs/images/originals/

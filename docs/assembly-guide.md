@@ -8,6 +8,8 @@ How to put the stadium together, from printed parts to a finished display. The p
 
 ## Before you start
 
+![Every part laid out flat](images/all-parts.jpg)
+
 ### Printed parts
 
 `cad/base.3mf` is set up for a Bambu Lab P1S in PETG, with 0.2 mm layers and no supports.

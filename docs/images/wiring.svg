@@ -1,23 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#19202a">
-<rect width="1000" height="560" rx="14" fill="#f6f7f9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 520" font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#19202a">
+<rect width="1100" height="520" rx="14" fill="#f6f7f9"/>
 <g stroke-width="5" fill="none" stroke-linejoin="round">
-<path stroke="#d22f2f" d="M210 170H880V225M640 170V225M330 170V225M430 170V330"/>
-<path stroke="#20242c" d="M210 210H270V500H920V285H880M700 500V285H640M330 285V500M430 390V500"/>
-<path stroke="#1d8a3d" d="M390 240H470M520 240H560"/>
-<path stroke="#1d5fc2" d="M390 268H480V420H740M790 420H800V255H815"/>
+<path stroke="#d22f2f" d="M210 160H990V220M725 160V220M455 160V220M305 160V250"/>
+<path stroke="#20242c" d="M210 200H250V460H990V290M725 460V290M455 460V290M305 460V310"/>
+<path stroke="#1d8a3d" d="M515 240H650"/>
+<path stroke="#1d5fc2" d="M515 270H560V380H870V255H915"/>
 </g>
 <g stroke="#28303c" stroke-width="2" fill="#fff">
-<rect x="40" y="145" width="170" height="90" rx="10"/><rect x="270" y="225" width="120" height="60" rx="10"/>
-<rect x="560" y="225" width="160" height="60" rx="10"/><rect x="815" y="225" width="150" height="60" rx="10"/>
-<rect x="470" y="228" width="50" height="24" rx="5" fill="#ffe2b8"/><rect x="740" y="408" width="50" height="24" rx="5" fill="#ffe2b8"/>
-<rect x="390" y="330" width="80" height="60" rx="8" fill="#dbe8ff"/>
+<rect x="40" y="135" width="170" height="90" rx="10"/><rect x="395" y="220" width="120" height="70" rx="10"/>
+<rect x="650" y="220" width="150" height="70" rx="10"/><rect x="915" y="220" width="150" height="70" rx="10"/>
+<rect x="592" y="228" width="44" height="24" rx="5" fill="#ffe2b8"/><rect x="780" y="368" width="50" height="24" rx="5" fill="#ffe2b8"/>
+<rect x="262" y="250" width="86" height="60" rx="8" fill="#dbe8ff"/>
 </g>
 <g text-anchor="middle">
-<text x="125" y="185" font-weight="bold">5 V supply</text><text x="125" y="212" font-size="16">power socket</text>
-<text x="330" y="261" font-weight="bold">Display</text><text x="640" y="261" font-weight="bold">Field LEDs</text><text x="890" y="261" font-weight="bold">Stand LEDs</text>
-<text x="430" y="366" font-size="16">capacitor</text><text x="495" y="216" font-size="16">resistor</text><text x="765" y="396" font-size="16">resistor</text>
+<text x="125" y="175" font-weight="bold">5 V supply</text><text x="125" y="202" font-size="16">power socket</text>
+<text x="455" y="261" font-weight="bold">Display</text><text x="725" y="261" font-weight="bold">Field LEDs</text><text x="990" y="261" font-weight="bold">Stand LEDs</text>
+<text x="305" y="286" font-size="16">capacitor</text><text x="614" y="217" font-size="15">resistor</text><text x="805" y="358" font-size="15">resistor</text>
 </g>
-<text x="396" y="216" font-size="15" fill="#1d8a3d">GPIO 32</text><text x="396" y="308" font-size="15" fill="#1d5fc2">GPIO 25</text>
-<text x="230" y="158" font-size="15" fill="#d22f2f">+5 V</text><text x="280" y="525" font-size="15">Ground, shared by everything</text>
+<text x="521" y="229" font-size="15" fill="#1d8a3d">GPIO 32</text><text x="570" y="371" font-size="15" fill="#1d5fc2">GPIO 25</text>
+<text x="222" y="149" font-size="15" fill="#d22f2f">+5 V</text><text x="262" y="486" font-size="15">Ground, shared by everything</text>
 <text x="40" y="50" font-size="26" font-weight="bold">Wiring</text><text x="40" y="78" font-size="16" fill="#566070">Connection overview, not a board layout. Check the display's pinout before you solder.</text>
 </svg>
