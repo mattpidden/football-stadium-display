@@ -364,7 +364,7 @@ bool runPicker(TFT_eSPI& tft, bool allowBack) {
     }
     int pages = (nets.size() + ROWS_PER_PAGE - 1) / ROWS_PER_PAGE;
 
-    if (allowBack && BACK_BTN.contains(p.x, p.y)) {
+    if (allowBack && BACK_TAP.contains(p.x, p.y)) {
       // A failed attempt may have dropped us; get back on the saved network.
       String ssid, pass;
       if (!WiFi.isConnected() && loadCreds(ssid, pass)) {

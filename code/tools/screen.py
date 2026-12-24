@@ -6,7 +6,7 @@
     python3 tools/screen.py tap 240 160               # simulate a tap
     python3 tools/screen.py demo 3 wait 12 shot td.png  # chain commands
 
-Scenes: 0 kickoff, 1 live midfield, 2 red zone, 3 touchdown (+ CANES),
+Scenes: 0 kickoff, 1 live midfield, 2 red zone (tap: opponent TD), 3 touchdown (+ CANES),
 4 field goal, 5 pick six, 6 interception + turnover chain, 7 interception
 (no lore), 8 sack/fumble/block, 9 safety + 2-pt, 10 Miami first down,
 11 opponent 3rd down, 12 4th quarter, 13 halftime, 14 final + roundup,

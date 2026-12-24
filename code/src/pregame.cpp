@@ -16,6 +16,7 @@ namespace {
 constexpr uint32_t BULB_MS = 140;
 constexpr uint32_t TICKER_MS = 7000;
 const Rect GEAR{412, 16, 56, 50};
+const Rect GEAR_TAP{392, 0, 88, 90};  // generous: the whole top-right corner
 const Rect TICKER{30, 204, 420, 66};
 
 const FavData* gData = nullptr;
@@ -154,7 +155,7 @@ void begin(TFT_eSPI& tft, const Favs& favs, const FavData& data) {
 
 Tap tick(TFT_eSPI& tft) {
   TouchPoint p;
-  if (touchTapped(p)) return GEAR.contains(p.x, p.y) ? Tap::Settings : Tap::Other;
+  if (touchTapped(p)) return GEAR_TAP.contains(p.x, p.y) ? Tap::Settings : Tap::Other;
 
   if (millis() - bulbAt >= BULB_MS) {
     bulbAt = millis();

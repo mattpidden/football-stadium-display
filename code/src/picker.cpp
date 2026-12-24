@@ -70,7 +70,7 @@ void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack, bool wizard = tru
 Choice waitMenu(const Favs& favs, bool allowBack, bool wizard = true) {
   for (;;) {
     TouchPoint p = waitTap();
-    if (allowBack && BACK_BTN.contains(p.x, p.y)) return Choice::Back;
+    if (allowBack && BACK_TAP.contains(p.x, p.y)) return Choice::Back;
     if (bNfl.contains(p.x, p.y)) return Choice::Nfl;
     if (bCollege.contains(p.x, p.y)) return Choice::College;
     if (bCfp.contains(p.x, p.y) && !favs.contains(FavKind::Cfp, "cfp")) return Choice::Cfp;
@@ -114,7 +114,7 @@ bool pickNfl(TFT_eSPI& tft, Favs& favs) {
 
   for (;;) {
     TouchPoint p = waitTap();
-    if (BACK_BTN.contains(p.x, p.y)) return false;
+    if (BACK_TAP.contains(p.x, p.y)) return false;
     for (int r = 0; r < rows; r++) {
       const TeamGroup& g = nflDivisions[r];
       for (int c = 0; c < min((int)g.teams.size(), 4); c++) {
@@ -156,7 +156,7 @@ bool pickCollegeTeam(TFT_eSPI& tft, Favs& favs, const char* confName,
     bool redraw = false;
     while (!redraw) {
       TouchPoint p = waitTap();
-      if (BACK_BTN.contains(p.x, p.y)) return false;
+      if (BACK_TAP.contains(p.x, p.y)) return false;
       if (pages > 1 && bPrev.contains(p.x, p.y) && page > 0) { page--; redraw = true; }
       else if (pages > 1 && bNext.contains(p.x, p.y) && page < pages - 1) { page++; redraw = true; }
       for (int i = 0; i < n && !redraw; i++) {
@@ -180,7 +180,7 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
     int chosen = -1;
     while (chosen < 0) {
       TouchPoint p = waitTap();
-      if (BACK_BTN.contains(p.x, p.y)) return false;
+      if (BACK_TAP.contains(p.x, p.y)) return false;
       for (int i = 0; i < FBS_CONFERENCE_COUNT; i++) {
         if (cell(i).contains(p.x, p.y)) chosen = i;
       }
@@ -265,7 +265,7 @@ void runYourTeams(TFT_eSPI& tft, Favs& favs) {
     bool redraw = false;
     while (!redraw) {
       TouchPoint p = waitTap();
-      if (BACK_BTN.contains(p.x, p.y)) {
+      if (BACK_TAP.contains(p.x, p.y)) {
         favs = original;
         return;
       }

@@ -45,7 +45,7 @@ void runTimezonePicker(TFT_eSPI& tft, bool allowBack) {
   }
   for (;;) {
     TouchPoint p = waitTap();
-    if (allowBack && BACK_BTN.contains(p.x, p.y)) return;
+    if (allowBack && BACK_TAP.contains(p.x, p.y)) return;
     for (int i = 0; i < TIMEZONE_COUNT; i++) {
       if (cell(i).contains(p.x, p.y)) {
         saveTzIndex(i);
@@ -81,7 +81,7 @@ void runDelayPicker(TFT_eSPI& tft) {
   }
   for (;;) {
     TouchPoint p = waitTap();
-    if (BACK_BTN.contains(p.x, p.y)) return;
+    if (BACK_TAP.contains(p.x, p.y)) return;
     for (int i = 0; i < TV_DELAY_COUNT; i++) {
       if (cell(i).contains(p.x, p.y)) {
         saveTvDelay(TV_DELAYS[i]);
@@ -122,7 +122,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     drawButton(tft, bYards, "Yard lines", col::panelHi, col::text, 4);
 
     TouchPoint p = waitTap();
-    if (BACK_BTN.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
+    if (BACK_TAP.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
     if (bTeams.contains(p.x, p.y)) runFavouritePicker(tft, favs, true);
     else if (bTz.contains(p.x, p.y)) runTimezonePicker(tft, true);
     else if (bWifi.contains(p.x, p.y)) wifiui::runPicker(tft, true);

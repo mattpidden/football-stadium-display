@@ -359,6 +359,8 @@ void renderParty(CRGB a, CRGB b, uint32_t t) {
   }
 }
 
+bool rFinished = false;  // set by an effect that has run its course
+
 void renderFieldFx(const FState& e, uint32_t t) {
   CRGB a = level(rgb(e.a), FIELD_FX_LEVEL), b = level(rgb(e.b), FIELD_FX_LEVEL);
   switch (e.fx) {
@@ -386,6 +388,32 @@ void renderFieldFx(const FState& e, uint32_t t) {
     case FieldFx::Party:
       renderParty(a, b, t);
       break;
+    case FieldFx::Notice: {
+      const uint32_t DRIVE = e.period ? 1500 : 0, PULSES = 2400, FADE = 500;
+      CRGB c = level(rgb(e.a), 140);  // softer than a celebration
+      float goal = e.dir > 0 ? 110 : 10, endLine = e.dir > 0 ? 120 : 0;
+      fillWhite(FIELD_LEVEL);
+      if (t >= DRIVE + PULSES + FADE) {
+        rFinished = true;
+        break;
+      }
+      float p = DRIVE ? min(1.0f, t / (float)DRIVE) : 1;
+      p = 1 - (1 - p) * (1 - p);  // ease out
+      if (DRIVE) {
+        CRGB trail = c;
+        if (t > DRIVE + PULSES) trail.nscale8(255 - 255 * (t - DRIVE - PULSES) / FADE);
+        fillYards(e.from, e.from + (goal - e.from) * p, trail);
+      }
+      if (t >= DRIVE && t < DRIVE + PULSES) {
+        // Three slow swells of the team colour in the end zone.
+        float ph = (t - DRIVE) / (float)PULSES * 3;
+        uint8_t l = (uint8_t)(255 * (0.5f - 0.5f * cosf(ph * 2 * PI)));
+        CRGB z = blend(CRGB(FIELD_LEVEL, FIELD_LEVEL, FIELD_LEVEL), c, l);
+        fillYards(goal, endLine, z);
+        fillSide(e.dir > 0 ? rGeo.e120 : rGeo.e0, z);
+      }
+      break;
+    }
     case FieldFx::Banks: {
       int banks = min<int>(12, t / max<uint16_t>(e.period, 1) + 1);
       for (int i = 0; i < FIELD_LEDS; i++) {
@@ -439,7 +467,13 @@ void task(void*) {
     s = isBase ? baseState : effect;
     snapshotField();
     portEXIT_CRITICAL(&mux);
+    rFinished = false;
     renderField(now);
+    if (rFinished) {  // a self-ending field effect is over: back to the game
+      portENTER_CRITICAL(&mux);
+      if (fieldFxOn && fEffect.start == rEffect.start) fieldFxOn = false;
+      portEXIT_CRITICAL(&mux);
+    }
 
     render(s, now - s.start, isBase);
     for (int i = 0; i < STAND_LEDS; i++) {
@@ -579,7 +613,7 @@ void fieldPlay(FieldFx fx, uint16_t a, uint16_t b, uint16_t period, int8_t dir) 
   FState e;
   e.fx = fx, e.a = a, e.b = b, e.period = period, e.dir = dir, e.start = millis();
   portENTER_CRITICAL(&mux);
-  if (fx == FieldFx::Touchdown) {
+  if (fx == FieldFx::Touchdown || fx == FieldFx::Notice) {
     // Replay this team's drive; if the other team had the ball (pick six,
     // return), run from where it changed hands; failing that, from the 25.
     if (haveDrive && driveDir == dir) e.from = driveStart;

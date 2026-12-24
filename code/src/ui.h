@@ -41,6 +41,9 @@ void drawButton(TFT_eSPI& tft, const Rect& r, const char* label, uint16_t fill,
                 uint16_t fg = col::text, uint8_t font = 2);
 // Top bar. With backLabel, a Back/Done button sits at the left (BACK_BTN).
 extern const Rect BACK_BTN;
+// Where a tap counts as Back/Done: the whole left end of the header bar, not
+// just the drawn button (the corner is where resistive touch is least accurate).
+extern const Rect BACK_TAP;
 void drawHeader(TFT_eSPI& tft, const char* title, const char* backLabel = nullptr);
 void drawCentered(TFT_eSPI& tft, const String& s, int16_t y, uint8_t font,
                   uint16_t fg, uint16_t bg);

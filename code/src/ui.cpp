@@ -12,6 +12,7 @@ void drawButton(TFT_eSPI& tft, const Rect& r, const char* label, uint16_t fill,
 }
 
 const Rect BACK_BTN{6, 6, 78, 32};
+const Rect BACK_TAP{0, 0, 94, 46};
 
 void drawHeader(TFT_eSPI& tft, const char* title, const char* backLabel) {
   tft.fillRect(0, 0, SCREEN_W, 44, col::panel);

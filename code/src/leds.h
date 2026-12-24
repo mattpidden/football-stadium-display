@@ -89,6 +89,10 @@ enum class FieldFx : uint8_t {
   Flood,      // bright white, settling to game brightness over `period` ms
   RunOut,     // away colour from the 0 end, home from the 120 end, meeting at midfield
   Blink,      // a / b every `period` ms
+  // The other team scored: noticed, not celebrated. With period = 1, its drive
+  // is replayed in colour a toward the end zone (dir); then that end zone
+  // pulses gently a few times. Ends by itself after about 4 s.
+  Notice,
 };
 // A field effect, until done(). It doesn't stop a stand effect, or the reverse.
 void fieldPlay(FieldFx fx, uint16_t a = 0, uint16_t b = 0, uint16_t period = 0, int8_t dir = 0);

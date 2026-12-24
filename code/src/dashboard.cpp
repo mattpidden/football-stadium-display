@@ -61,6 +61,12 @@ Rect gearRect() {
   Rect m = mainRect();
   return {(int16_t)(m.x + m.w - 44), m.y, 44, 40};
 }
+// Where a tap opens Settings: the main card's whole top-right corner, not
+// just the icon (resistive touch is least accurate near the screen corners).
+Rect gearTap() {
+  Rect m = mainRect();
+  return {(int16_t)(m.x + m.w - 84), 0, 84, 70};
+}
 
 // Which favourite gets the big card: a tapped one, else the first live
 // game, else favourite #1.
@@ -472,7 +478,7 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   // Touch
   TouchPoint p;
   if (touchTapped(p)) {
-    if (gearRect().contains(p.x, p.y)) return DashAction::OpenSettings;
+    if (gearTap().contains(p.x, p.y)) return DashAction::OpenSettings;
     for (int s = 0; s < slotCount; s++) {
       if (smallRect(s).contains(p.x, p.y)) {
         pinned = slotIdx[s];

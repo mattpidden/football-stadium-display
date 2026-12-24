@@ -168,7 +168,7 @@ void runFieldCalibration(TFT_eSPI& tft) {
   for (;;) {
     TouchPoint p;
     if (touchTapped(p)) {
-      if (BACK_BTN.contains(p.x, p.y)) break;
+      if (BACK_TAP.contains(p.x, p.y)) break;
       if (B_SAVE.contains(p.x, p.y)) {
         leds::saveFieldMap(m);
         break;
@@ -328,7 +328,7 @@ void runYardCalibration(TFT_eSPI& tft) {
   for (;;) {
     TouchPoint p;
     if (touchTapped(p)) {
-      if (BACK_BTN.contains(p.x, p.y)) break;
+      if (BACK_TAP.contains(p.x, p.y)) break;
       if (B_YSAVE.contains(p.x, p.y)) {
         leds::saveYardMap(ym);
         break;

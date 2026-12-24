@@ -23,6 +23,9 @@ namespace {
 //  284..319 last play
 constexpr int HDR_H = 38;
 const Rect GEAR{440, 0, 40, 38};
+// Taps anywhere in the top-right corner open Settings (the corner is where
+// resistive touch is least accurate, so the icon alone is a small target).
+const Rect GEAR_TAP{396, 0, 84, 64};
 const Rect CLOSE{14, 14, 44, 40};
 
 const uint16_t BALL = rgb(150, 85, 40), TIMEOUT_ON = rgb(255, 200, 40);
@@ -283,7 +286,22 @@ static void standLights(const LiveData& d) {
   fieldLights(d);
 }
 
+// Stoppages (timeouts, flags, reviews, injuries...) often come with no down &
+// distance from ESPN, but the line hasn't moved: keep showing the last one.
+// These plays do change things, so the markers go until the next snap.
+bool changesTheLine(const LiveData& d) {
+  String t = d.lastPlayType + " " + d.lastPlayText;
+  t.toLowerCase();
+  for (const char* k : {"kickoff", "touchdown", "field goal", "extra point", "two-point", "safety",
+                        "punt", "interception", "fumble", "end of half", "end of game", "end of regulation"})
+    if (t.indexOf(k) >= 0) return true;
+  return false;
+}
+
 void fieldLights(const LiveData& d) {
+  static leds::FieldSit lastLine;
+  static String lastEvent;
+  static int lastPeriod = 0;
   leds::FieldSit s;
   bool homeBall = d.possession == d.home.id, awayBall = d.possession == d.away.id;
   // ESPN's yardLine counts from the home goal line (0) to the away one (100).
@@ -294,6 +312,11 @@ void fieldLights(const LiveData& d) {
     s.ballDir = awayBall ? 1 : -1;
     s.scrimmage = 110 - d.yardLine;
     if (d.distance > 0) s.firstDown = constrain(s.scrimmage + s.ballDir * d.distance, 10.0f, 110.0f);
+    lastLine = s, lastEvent = d.eventId, lastPeriod = d.period;
+  } else if (d.state == "in" && d.statusName != "STATUS_HALFTIME" && lastLine.markers &&
+             d.eventId == lastEvent && !changesTheLine(d) &&
+             (d.period == lastPeriod || (d.period == lastPeriod + 1 && (d.period == 2 || d.period == 4)))) {
+    s = lastLine;  // same drive, same quarter (or just into the 2nd / 4th): the line stands
   }
   leds::fieldGame(s);
 }
@@ -534,11 +557,22 @@ struct Pending {
 std::deque<Pending> pending;
 int delaySecs = 0;
 
-// Timeouts: ESPN's timeouts-left numbers go stale in college games, so we
-// count the timeout plays ourselves (a catch-up list when we start
-// following, then each new one from the live feed).
+// Timeouts: ESPN's timeouts-left numbers are kept up to date for some games
+// and stuck at 3/3 for others (seen in college). Once ESPN's numbers show
+// they're being kept (one drops below 3), we use them. Until then we count the
+// timeout plays ourselves (a catch-up list when we start following, then each
+// new one from the live feed) and show the lower of the two.
 std::vector<TimeoutPlay> timeoutsSeen;
 bool timeoutsLoaded = false;
+bool espnTimeoutsLive = false;
+
+// ESPN logs the two-minute warning as "Timeout <team>, clock 02:00".
+bool isTwoMinuteWarning(const String& text, int period) {
+  if (period != 2 && period != 4) return false;
+  String x = text;
+  x.toLowerCase();
+  return x.indexOf("clock 02:00") >= 0 || x.indexOf("clock 2:00") >= 0 || x.indexOf("two-minute") >= 0;
+}
 
 int halfOf(int period) { return period <= 2 ? 1 : period <= 4 ? 2 : 0; }  // 0 = overtime
 
@@ -551,7 +585,14 @@ void fixTimeouts(LiveData& d) {
       if (named.length()) t.teamId = named;
     }
   }
-  String caller = d.lastPlayType == "Timeout" ? timeoutTeam(d) : String("");
+  int half = halfOf(d.period);
+  auto below3 = [](int n) { return n >= 0 && n < 3; };
+  if (half != 0 && (below3(d.home.timeouts) || below3(d.away.timeouts))) {
+    if (!espnTimeoutsLive) Serial.println("[live] ESPN's timeout counts are live: using them");
+    espnTimeoutsLive = true;
+  }
+  String caller = d.lastPlayType == "Timeout" && !isTwoMinuteWarning(d.lastPlayText, d.period)
+                      ? timeoutTeam(d) : String("");
   if (caller.length() && d.lastPlayId.length()) {
     bool known = false;
     for (auto& t : timeoutsSeen) known |= t.id == d.lastPlayId;
@@ -561,12 +602,12 @@ void fixTimeouts(LiveData& d) {
       timeoutsSeen.push_back(t);
     }
   }
-  int half = halfOf(d.period);
-  if (half == 0) return;  // overtime has its own rules: trust ESPN
+  if (half == 0 || espnTimeoutsLive) return;  // overtime has its own rules: trust ESPN
   for (LiveTeam* t : {&d.home, &d.away}) {
     if (t->timeouts < 0) continue;
     int used = 0;
-    for (auto& x : timeoutsSeen) used += x.teamId == t->id && halfOf(x.period) == half;
+    for (auto& x : timeoutsSeen)
+      used += x.teamId == t->id && halfOf(x.period) == half && !isTwoMinuteWarning(x.text, x.period);
     t->timeouts = min(t->timeouts, max(0, 3 - used));
   }
 }
@@ -686,16 +727,71 @@ fx::ScoreKind classify(const LiveData& d, int delta) {
   return fx::ScoreKind::Other;
 }
 
+// ESPN logs a touchdown play a poll or so before the scoreboard's score
+// catches up. For an offensive touchdown (the team with the ball scored) we
+// celebrate the play straight away, then skip the score change when it lands.
+String earlyTdPlay;   // the play already celebrated
+bool earlyTdHome = false;
+int earlyTdBase = -1;  // that team's score before it (-1: nothing pending)
+uint32_t earlyTdAt = 0;  // when; forgotten after 3 min (e.g. overturned on review)
+
+// 1 = home, 0 = away scored an offensive touchdown on the last play; -1 = no.
+int offensiveTouchdown(const LiveData& d) {
+  String t = d.lastPlayType;
+  t.toLowerCase();
+  if (!t.startsWith("passing touchdown") && !t.startsWith("rushing touchdown")) return -1;
+  if (d.lastPlayTeam == d.home.id) return 1;
+  if (d.lastPlayTeam == d.away.id) return 0;
+  return -1;
+}
+
+// The other team scored: no screen animation, just the field LEDs - its drive
+// replayed in its colour and its end zone pulsing (end zone only for a field
+// goal). The away team attacks the yard-120 end.
+void noticeScore(const LiveData& d, bool home, bool touchdown) {
+  leds::fieldPlay(leds::FieldFx::Notice, fx::vivid(home ? d.home : d.away), 0, touchdown ? 1 : 0,
+                  home ? -1 : 1);
+}
+
 // Compare two consecutive polls and play whatever happened in between (at
 // most one animation per poll).
 void detectEvents(TFT_eSPI& tft, const LiveData& prev, const LiveData& d) {
+  if (d.lastPlayId.length() && d.lastPlayId != prev.lastPlayId && d.lastPlayId != earlyTdPlay) {
+    int scorer = offensiveTouchdown(d);
+    if (scorer >= 0) {
+      bool home = scorer == 1;
+      int before = home ? prev.home.score : prev.away.score;
+      int now = home ? d.home.score : d.away.score;
+      if (now - before < 6) {  // the play is in, the points aren't yet
+        earlyTdPlay = d.lastPlayId, earlyTdHome = home, earlyTdBase = before, earlyTdAt = millis();
+        Serial.printf("[live] touchdown play %s before the score: celebrating now\n", d.lastPlayId.c_str());
+        if (!celebrates(d, home)) {
+          noticeScore(d, home, true);
+        } else {
+          LiveData shown = d;  // with the 6 points the scoreboard hasn't added yet
+          (home ? shown.home : shown.away).score = before + 6;
+          fx::score(tft, classify(shown, 6), shown, home, loreFor(d, home));
+          needsFull = true;
+        }
+        return;
+      }
+    }
+  }
   for (int s = 0; s < 2; s++) {
     bool home = s == 1;
     int delta = home ? d.home.score - prev.home.score : d.away.score - prev.away.score;
     if (delta <= 0) continue;
+    int nowScore = home ? d.home.score : d.away.score;
+    if (earlyTdBase >= 0 && millis() - earlyTdAt > 3 * 60 * 1000UL) earlyTdBase = -1;
+    if (earlyTdBase >= 0 && home == earlyTdHome && nowScore - earlyTdBase >= 6) {
+      earlyTdBase = -1;  // the touchdown we already celebrated (maybe with the kick)
+      return;
+    }
     if (celebrates(d, home)) {
       fx::score(tft, classify(d, delta), d, home, loreFor(d, home));
       needsFull = true;
+    } else if (delta >= 3) {  // touchdowns and field goals (not the extra point)
+      noticeScore(d, home, delta >= 6);
     }
     return;  // the score explains the last play
   }
@@ -913,6 +1009,8 @@ void begin(const Favs& favs, const Game& g) {
   pending.clear();
   delaySecs = loadTvDelay();
   timeoutsSeen.clear();
+  espnTimeoutsLive = false;
+  earlyTdPlay = "", earlyTdBase = -1;
   timeoutsLoaded = false;
   Serial.printf("[live] following %s (%s)\n", eventId.c_str(), league.c_str());
 }
@@ -936,7 +1034,7 @@ void redraw(TFT_eSPI& tft) {
 Result tick(TFT_eSPI& tft) {
   TouchPoint p;
   if (touchTapped(p)) {
-    if (GEAR.contains(p.x, p.y) || (screen == Screen::Final && page % ROUNDUP_PAGES == 0 &&
+    if (GEAR_TAP.contains(p.x, p.y) || (screen == Screen::Final && page % ROUNDUP_PAGES == 0 &&
                                     p.x >= 400 && p.y < 70))
       return Result::OpenSettings;
     if (screen == Screen::Final && CLOSE.contains(p.x, p.y)) {  // leave the roundup early

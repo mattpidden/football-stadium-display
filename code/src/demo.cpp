@@ -13,7 +13,7 @@
 namespace {
 
 const char* const SCENES[] = {
-    "Kickoff welcome", "Live: midfield",   "Live: red zone",
+    "Kickoff welcome", "Live: midfield",   "Red zone + opp TD",
     "Touchdown",       "Field goal",       "Pick six",
     "INT + chain",     "INT (no lore)",    "Sack/fumble/block",
     "Safety + 2-pt",   "Miami 1st down",   "Opp 3rd down",
@@ -271,6 +271,16 @@ void runPreviewScene(TFT_eSPI& tft, int scene) {
       d.lastPlayType = "Rush";
       d.lastPlayText = "J.Williams rush up the middle to the MIA 8 for 31 yards (K.Bonner).";
       d.homeWinPct = 0.56f;
+      drive(tft, d, "2641", {{70, 1, 10, "1st & 10 at TTU 30"}, {39, 1, 10, "1st & 10 at MIA 39"}});
+      live::drawLiveScreen(tft, d, true);
+      hold(tft);
+      // Texas Tech scores. Not our team: no screen animation, but the field
+      // LEDs replay the drive in TTU red and the end zone pulses.
+      d.away.score += 6;
+      d.down = 0, d.downDist = "";
+      d.lastPlayType = "Rushing Touchdown";
+      d.lastPlayText = "J.Williams rush up the middle for 8 yards, TOUCHDOWN.";
+      leds::fieldPlay(leds::FieldFx::Notice, fx::vivid(d.away), 0, 1, 1);
       live::drawLiveScreen(tft, d, true);
       break;
     }
@@ -482,7 +492,7 @@ void runPreviewMenu(TFT_eSPI& tft) {
         delay(5);
         continue;
       }
-      if (BACK_BTN.contains(p.x, p.y)) return;
+      if (BACK_TAP.contains(p.x, p.y)) return;
       for (int i = 0; i < PREVIEW_SCENE_COUNT; i++) {
         if (sceneRect(i).contains(p.x, p.y)) scene = i;
       }
