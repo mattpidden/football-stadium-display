@@ -6,6 +6,7 @@
 #include "dashboard.h"
 #include "favs.h"
 #include "leds.h"
+#include "night.h"
 #include "logos.h"
 #include "ota.h"
 #include "picker.h"
@@ -87,6 +88,7 @@ void setup() {
 
   tft.init();
   tft.setRotation(loadRotation());  // landscape, 480x320, either way up
+  night::begin();  // backlight on PWM, so night mode can dim it
   tft.fillScreen(col::bg);
 
   consoleBegin(tft);
@@ -114,6 +116,7 @@ void loop() {
       runFavouritePicker(tft, favs);
       reload = true;
     }
+    night::poke();  // stay bright a little longer
     if (reload) dashboardReload(tft, favs);  // fetches only new favourites
     else dashboardResume(tft);              // just redraw what we had
   }

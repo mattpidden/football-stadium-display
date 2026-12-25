@@ -18,6 +18,7 @@ constexpr uint8_t BASE_LEVEL = 110;   // the resting team colours are dimmer tha
 constexpr uint32_t MAX_MA = 3000;     // FastLED dims everything to stay under this
 constexpr uint32_t FRAME_MS = 16;
 
+volatile int16_t nightLevel = -1;  // night mode's idle level, -1 = normal
 CRGB field[FIELD_LEDS];
 CRGB stand[STAND_LEDS];
 CRGB scene[STAND_LEDS];  // the stand's picture before the brightness cap (Sparkle builds on it)
@@ -454,7 +455,7 @@ void renderField(uint32_t now) {
   } else if (rMode == FieldMode::Game) {
     renderGame();
   } else {
-    fillWhite(IDLE_LEVEL);
+    fillWhite(nightLevel >= 0 ? nightLevel : IDLE_LEVEL);
   }
 }
 
@@ -480,7 +481,8 @@ void task(void*) {
     if (isBase && s.fx == Fx::Off) {
       // No game: a faint white glow, like the field. (Off as an effect, e.g.
       // a dark build-up in an animation, still goes fully dark.)
-      fill_solid(stand, STAND_LEDS, CRGB(STAND_IDLE_LEVEL, STAND_IDLE_LEVEL, STAND_IDLE_LEVEL));
+      uint8_t l = nightLevel >= 0 ? nightLevel : STAND_IDLE_LEVEL;
+      fill_solid(stand, STAND_LEDS, CRGB(l, l, l));
     } else {
       for (int i = 0; i < STAND_LEDS; i++) {
         stand[i] = scene[i];
@@ -591,6 +593,8 @@ void fieldPreviewEnd() {
   previewOn = false;
   portEXIT_CRITICAL(&mux);
 }
+
+void setNight(int level) { nightLevel = level; }
 
 void off() {
   base(Fx::Off);

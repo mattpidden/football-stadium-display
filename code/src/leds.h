@@ -35,6 +35,9 @@ void begin();
 void base(Fx fx, uint16_t a = 0, uint16_t b = 0, uint16_t period = 0, bool rev = false);
 // No game on: stand and field sidelines both a faint white (10/255).
 void off();
+// Night mode: the no-game glow at this level instead (0 = off), or -1 for
+// the normal faint glow. Games and effects aren't affected.
+void setNight(int level);
 // Starts an effect now (replacing any running one). It runs until done().
 void play(Fx fx, uint16_t a = 0, uint16_t b = 0, uint16_t period = 0, bool rev = false);
 // Back to the base look (stand and field).

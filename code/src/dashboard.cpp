@@ -5,6 +5,7 @@
 #include "demo.h"
 #include "espn.h"
 #include "leds.h"
+#include "night.h"
 #include "fx.h"
 #include "gamepick.h"
 #include "picks.h"
@@ -637,6 +638,8 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
     return DashAction::None;
   }
 
+  night::update(dashboardQuiet());  // overnight with no game: lights off, screen dim
+
   // Keep every favourite's next game up to date (one fetch per pass).
   bool changed = false, fetched = false;
   for (int i = 0; i < gFavs->count; i++) {
@@ -700,6 +703,7 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   // Touch
   TouchPoint p;
   if (touchTapped(p)) {
+    if (night::wakeTap()) return DashAction::None;  // a dimmed screen: this tap just wakes it
     if (gearTap().contains(p.x, p.y)) return DashAction::OpenSettings;
     if (smallRect(slotCount).contains(p.x, p.y)) {  // GAMES card
       gamepick::runMyGames(tft);

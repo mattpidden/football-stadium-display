@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "gamepick.h"
+#include "night.h"
 #include "picks.h"
 
 #include <WiFi.h>
@@ -199,11 +200,10 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
   const Favs before = favs;
   bool logosCleared = false;
   auto cell = [](int i) {
-    return Rect{(int16_t)(12 + (i % 2) * 234), (int16_t)(56 + (i / 2) * 72), 222, 62};
+    return Rect{(int16_t)(12 + (i % 2) * 234), (int16_t)(52 + (i / 2) * 66), 222, 58};
   };
   const Rect bTeams = cell(0), bGames = cell(1), bWifi = cell(2), bTz = cell(3);
-  const Rect bDelay = cell(4), bUpdate = cell(5);
-  const Rect bDev{12, 276, 456, 36};
+  const Rect bDelay = cell(4), bNight = cell(5), bUpdate = cell(6), bDev = cell(7);
 
   for (;;) {
     tft.fillScreen(col::bg);
@@ -221,8 +221,12 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     drawButton(tft, bTz, "Time zone", col::panelHi, col::text, 4);
     String delay = "TV delay: " + delayLabel(loadTvDelay());
     drawButton(tft, bDelay, delay.c_str(), col::panelHi, col::text, 4);
+    night::Settings ns = night::load();
+    String nl = ns.on ? "Night " + night::hourLabel(ns.from) + "-" + night::hourLabel(ns.to)
+                      : String("Night mode: Off");
+    drawButton(tft, bNight, fitText(tft, nl, bNight.w - 16, 4).c_str(), col::panelHi, col::text, 4);
     drawButton(tft, bUpdate, "Software update", col::panelHi, col::text, 4);
-    drawButton(tft, bDev, "Developer settings", col::panel, col::muted, 2);
+    drawButton(tft, bDev, "Developer", col::panel, col::muted, 4);
 
     TouchPoint p = waitTap();
     if (BACK_TAP.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
@@ -231,6 +235,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     else if (bTz.contains(p.x, p.y)) runTimezonePicker(tft, true);
     else if (bWifi.contains(p.x, p.y)) wifiui::runPicker(tft, true);
     else if (bDelay.contains(p.x, p.y)) runDelayPicker(tft);
+    else if (bNight.contains(p.x, p.y)) night::runSettings(tft);
     else if (bUpdate.contains(p.x, p.y)) runUpdateScreen(tft);
     else if (bDev.contains(p.x, p.y)) logosCleared |= runDeveloperSettings(tft);
   }
