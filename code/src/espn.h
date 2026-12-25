@@ -55,6 +55,23 @@ struct FavData {
 
 bool fetchFavData(const Fav& fav, FavData& out);
 
+// ---- game-day reading ----
+struct NewsItem {
+  String tag;   // small heading, e.g. "INJURY REPORT - MIA" ("" for none)
+  String text;
+};
+// For the game-day ticker: ESPN's preview headline, the betting line, its win
+// predictor, both teams' last 5 games, injuries (NFL only) and recent news
+// headlines about either team. A few requests (~0.5 MB streamed, filtered).
+bool fetchGameNews(const Game& g, std::vector<NewsItem>& out);
+
+// ---- picked games ----
+// One game's latest status, score and details (/scoreboard/{eventId}).
+bool fetchEvent(const String& league, const String& eventId, Game& out);
+// Every game on one day ("20261227", US time), sorted by kickoff. College is
+// FBS only. Games that are already over are left out.
+bool fetchDayGames(const String& league, const String& yyyymmdd, std::vector<Game>& out);
+
 // ---- live game (polled every ~10 s from /scoreboard/{eventId}, ~9 KB) ----
 struct LiveTeam {
   String id, abbr, name, logo, record;

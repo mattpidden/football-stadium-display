@@ -11,7 +11,7 @@ struct Fav {
   char name[24];  // e.g. "Chiefs"
 };
 
-constexpr int MAX_FAVS = 5;
+constexpr int MAX_FAVS = 4;  // the 4th small card is for picked games
 
 // Ordered: items[0] is the favourite and gets the big card.
 struct Favs {

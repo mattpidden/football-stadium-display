@@ -143,7 +143,7 @@ Use several light coats. Heavy ones creep under the stencil.
 | GPIO 25, through a resistor | Stand strip data in |
 | Capacitor | Across 5 V and ground, near the strips. Match + and − |
 
-The firmware limits the LEDs to 3 A at 5 V, so use a supply that can give more than that.
+The firmware limits the LEDs to 3 A at 5 V, and the display needs some power too. Use a 5 V, 10 A power block, which leaves plenty to spare. Never use one with a higher voltage.
 
 > [!WARNING]
 > Unplug the power before you change any wiring. Don't run the LED strips from a computer's USB port.

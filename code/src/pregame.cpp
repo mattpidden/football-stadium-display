@@ -15,14 +15,19 @@ namespace {
 
 constexpr uint32_t BULB_MS = 140;
 constexpr uint32_t TICKER_MS = 7000;
+constexpr uint32_t NEWS_FIRST_MS = 2500;        // let the screen settle before fetching
+constexpr uint32_t NEWS_EVERY_MS = 30 * 60000;  // injury reports and news change
 const Rect GEAR{412, 16, 56, 50};
 const Rect GEAR_TAP{392, 0, 88, 90};  // generous: the whole top-right corner
 const Rect TICKER{30, 204, 420, 66};
 
 const FavData* gData = nullptr;
+const Favs* gFavs = nullptr;
 bool on = false;
 String eventId;
-std::vector<String> ticker;
+std::vector<NewsItem> ticker;
+std::vector<NewsItem> news;  // from ESPN, mixed into the ticker
+uint32_t newsAt = 0;
 int tickerIdx = 0;
 uint32_t tickerAt = 0, bulbAt = 0;
 int phase = 0;
@@ -38,17 +43,22 @@ bool favTeam(const Favs& favs, const String& league, const String& id) {
   return false;
 }
 
+// Game facts first, then the news and our team's lore taking turns.
 void buildTicker(const Favs& favs, const Game& g) {
   ticker.clear();
-  if (g.label.length()) ticker.push_back(g.label);
-  if (g.tv.length()) ticker.push_back("Watch on " + g.tv);
-  if (g.venue.length()) ticker.push_back("Live from " + g.venue);
-  // Lore for our team(s) in this game, interleaved with the game facts.
+  if (g.label.length()) ticker.push_back({"", g.label});
+  if (g.tv.length()) ticker.push_back({"", "Watch on " + g.tv});
+  if (g.venue.length()) ticker.push_back({"", "Live from " + g.venue});
+  std::vector<NewsItem> lore;
   for (const Side* s : {&g.home, &g.away}) {
     if (!favTeam(favs, g.league, s->id)) continue;
     const teams::Lore* l = teams::find(g.league, s->id);
     if (!l) continue;
-    for (int i = 0; i < l->factCount; i++) ticker.push_back(l->facts[i]);
+    for (int i = 0; i < l->factCount; i++) lore.push_back({"", l->facts[i]});
+  }
+  for (size_t i = 0; i < max(news.size(), lore.size()); i++) {
+    if (i < news.size()) ticker.push_back(news[i]);
+    if (i < lore.size()) ticker.push_back(lore[i]);
   }
 }
 
@@ -72,8 +82,23 @@ int wrapLines(TFT_eSPI& tft, const String& text, int maxW, uint8_t font) {
 void drawTicker(TFT_eSPI& tft) {
   tft.fillRoundRect(TICKER.x, TICKER.y, TICKER.w, TICKER.h, 10, col::card);
   if (ticker.empty()) return;
-  const String& s = ticker[tickerIdx % ticker.size()];
+  const NewsItem& item = ticker[tickerIdx % ticker.size()];
+  const String& s = item.text;
   const int maxW = TICKER.w - 24, cx = TICKER.x + TICKER.w / 2, cy = TICKER.y + TICKER.h / 2;
+  if (item.tag.length()) {
+    // Small gold heading, then one big line or two small ones underneath.
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(col::gold, col::card);
+    tft.drawString(item.tag, cx, TICKER.y + 6, 2);
+    const int top = TICKER.y + 24, h = TICKER.h - 26;
+    if (wrapLines(tft, s, maxW, 4) == 1) {
+      drawWrapped(tft, s, cx, top + h / 2 - 13, maxW, 4, 26, 1, col::text, col::card);
+    } else {
+      int n = min(wrapLines(tft, s, maxW, 2), 2);
+      drawWrapped(tft, s, cx, top + h / 2 - n * 9, maxW, 2, 18, 2, col::text, col::card);
+    }
+    return;
+  }
   // Big font if it fits on two lines, else the small one.
   int n = wrapLines(tft, s, maxW, 4);
   if (n <= 2) {
@@ -144,8 +169,11 @@ void drawStatic(TFT_eSPI& tft) {
 void begin(TFT_eSPI& tft, const Favs& favs, const FavData& data) {
   leds::base(leds::Fx::Marquee, rgb(255, 214, 90), 0, BULB_MS);  // the stand chases with the screen
   gData = &data;
+  gFavs = &favs;
   on = true;
+  if (eventId != data.game.eventId) news.clear();  // a different game
   eventId = data.game.eventId;
+  newsAt = millis() - NEWS_EVERY_MS + NEWS_FIRST_MS;  // fetch shortly
   buildTicker(favs, data.game);
   tickerIdx = 0;
   tickerAt = bulbAt = millis();
@@ -166,6 +194,17 @@ Tap tick(TFT_eSPI& tft) {
   if (rem != shownRem) {
     drawCountdown(tft, rem);
     shownRem = rem;
+  }
+  if (millis() - newsAt >= NEWS_EVERY_MS) {
+    // Blocks for a few seconds (the bulbs pause), every half hour.
+    newsAt = millis();
+    std::vector<NewsItem> fresh;
+    if (fetchGameNews(gData->game, fresh) && !fresh.empty()) {
+      news = fresh;
+      buildTicker(*gFavs, gData->game);
+      Serial.printf("[pregame] ticker now %d lines\n", (int)ticker.size());
+    }
+    bulbAt = tickerAt = millis();
   }
   if (millis() - tickerAt >= TICKER_MS && ticker.size() > 1) {
     tickerAt = millis();

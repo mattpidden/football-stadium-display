@@ -43,7 +43,7 @@ void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack, bool wizard = tru
 
   String sub;
   if (favs.count == 0) {
-    sub = "Follow up to 5. Your #1 gets the big card.";
+    sub = "Follow up to 4. Your #1 gets the big card.";
   } else {
     sub = "So far: ";
     for (int i = 0; i < favs.count; i++) {

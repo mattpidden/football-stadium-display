@@ -1,6 +1,9 @@
 #pragma once
 #include <TFT_eSPI.h>
 
+#include <vector>
+
+#include "espn.h"
 #include "favs.h"
 
 enum class DashAction { None, OpenSettings };
@@ -15,3 +18,10 @@ void dashboardResume(TFT_eSPI& tft);
 bool dashboardQuiet();
 // Call from loop(): ticks countdowns, refreshes data, handles taps.
 DashAction dashboardLoop(TFT_eSPI& tft);
+
+// Favourites' current games (for picked-game clash checks).
+struct FavGame {
+  String name;
+  Game game;
+};
+std::vector<FavGame> dashboardFavGames();

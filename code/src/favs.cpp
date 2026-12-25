@@ -4,9 +4,13 @@
 
 namespace {
 constexpr uint8_t FAVS_VERSION = 1;  // bump if the Fav layout changes
+// Saved with room for 5 (the old maximum), so settings from before the limit
+// became 4 still load; a 5th favourite is dropped.
+constexpr int STORED_SLOTS = 5;
 struct Stored {
   uint8_t version;
-  Favs favs;
+  uint8_t count;
+  Fav items[STORED_SLOTS];
 };
 }  // namespace
 
@@ -47,15 +51,21 @@ bool loadFavs(Favs& f) {
   Stored s;
   bool ok = prefs.getBytesLength("favs") == sizeof(s) &&
             prefs.getBytes("favs", &s, sizeof(s)) == sizeof(s) &&
-            s.version == FAVS_VERSION && s.favs.count > 0 &&
-            s.favs.count <= MAX_FAVS;
+            s.version == FAVS_VERSION && s.count > 0 && s.count <= STORED_SLOTS;
   prefs.end();
-  if (ok) f = s.favs;
-  return ok;
+  if (!ok) return false;
+  f = Favs();
+  f.count = min<int>(s.count, MAX_FAVS);
+  memcpy(f.items, s.items, f.count * sizeof(Fav));
+  return true;
 }
 
 void saveFavs(const Favs& f) {
-  Stored s{FAVS_VERSION, f};
+  Stored s;
+  memset(&s, 0, sizeof s);
+  s.version = FAVS_VERSION;
+  s.count = f.count;
+  memcpy(s.items, f.items, f.count * sizeof(Fav));
   Preferences prefs;
   prefs.begin("app", false);
   prefs.putBytes("favs", &s, sizeof(s));

@@ -268,6 +268,184 @@ bool fetchFavData(const Fav& fav, FavData& out) {
   return ok;
 }
 
+// ------------------------------------------------------ game-day reading --
+namespace {
+
+String lowerStatus(String s) {
+  s.toLowerCase();
+  return s;
+}
+
+// Recent headlines about one team, from its news feed. The feed mixes in
+// league-wide pieces that tag dozens of teams, so keep only stories tagged
+// with a few teams including this one, or that name it in the headline.
+void teamNews(const String& league, const Side& side, std::vector<NewsItem>& out) {
+  JsonDocument filter;
+  JsonObject a = filter["articles"][0].to<JsonObject>();
+  a["headline"] = true;
+  a["published"] = true;
+  a["type"] = true;
+  a["categories"][0]["type"] = true;
+  a["categories"][0]["teamId"] = true;
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + league + "/news?team=" + side.id + "&limit=15", doc, filter)) return;
+  int kept = 0;
+  time_t now = time(nullptr);
+  for (JsonVariantConst art : doc["articles"].as<JsonArrayConst>()) {
+    if (kept >= 3) break;
+    String type = art["type"] | "";
+    if (type == "Media" || type == "Video") continue;
+    String head = art["headline"] | "";
+    if (head.isEmpty()) continue;
+    time_t pub = parseIsoUtc(art["published"] | "");
+    if (timeIsSet() && pub && now - pub > 7 * 86400) continue;  // last week only
+    int teams = 0;
+    bool tagged = false;
+    for (JsonVariantConst c : art["categories"].as<JsonArrayConst>()) {
+      if (strcmp(c["type"] | "", "team") != 0) continue;
+      teams++;
+      if (String((long)(c["teamId"] | 0)) == side.id) tagged = true;
+    }
+    bool named = side.name.length() && head.indexOf(side.name) >= 0;
+    if (!named && !(tagged && teams <= 3)) continue;
+    bool dup = false;
+    for (auto& n : out) dup |= n.text == head;
+    if (dup) continue;
+    out.push_back({side.abbr + " NEWS", head});
+    kept++;
+  }
+}
+
+}  // namespace
+
+bool fetchGameNews(const Game& g, std::vector<NewsItem>& out) {
+  out.clear();
+  JsonDocument filter;
+  filter["article"]["headline"] = true;
+  filter["pickcenter"][0]["details"] = true;
+  filter["pickcenter"][0]["overUnder"] = true;
+  filter["predictor"]["homeTeam"]["gameProjection"] = true;
+  filter["predictor"]["awayTeam"]["gameProjection"] = true;
+  JsonObject inj = filter["injuries"][0].to<JsonObject>();
+  inj["team"]["abbreviation"] = true;
+  JsonObject ip = inj["injuries"][0].to<JsonObject>();
+  ip["status"] = true;
+  ip["athlete"]["shortName"] = true;
+  ip["details"]["type"] = true;
+  JsonObject l5 = filter["lastFiveGames"][0].to<JsonObject>();
+  l5["team"]["abbreviation"] = true;
+  l5["events"][0]["gameResult"] = true;
+
+  JsonDocument doc;
+  bool ok = fetchJson(String(SITE) + g.league + "/summary?event=" + g.eventId, doc, filter);
+  if (ok) {
+    String preview = doc["article"]["headline"] | "";
+    if (preview.length()) out.push_back({"GAME PREVIEW", preview});
+
+    JsonVariantConst pc = doc["pickcenter"][0];
+    String line = pc["details"] | "";
+    float ou = pc["overUnder"] | 0.0f;
+    if (line.length() || ou > 0) {
+      String t = line;
+      if (ou > 0) t += (t.length() ? ", over/under " : "Over/under ") + String(ou, ou == (int)ou ? 0 : 1);
+      out.push_back({"THE LINE", t});
+    }
+
+    float hp = atof(doc["predictor"]["homeTeam"]["gameProjection"] | "0");
+    float ap = atof(doc["predictor"]["awayTeam"]["gameProjection"] | "0");
+    if (hp > 0 || ap > 0) {
+      bool home = hp >= ap;
+      out.push_back({"ESPN PREDICTOR", "ESPN's predictor gives " + (home ? g.home.name : g.away.name) +
+                                           " a " + String((int)round(home ? hp : ap)) + "% chance to win"});
+    }
+
+    String form;
+    for (JsonVariantConst t : doc["lastFiveGames"].as<JsonArrayConst>()) {
+      int w = 0, l = 0, ties = 0;
+      for (JsonVariantConst e : t["events"].as<JsonArrayConst>()) {
+        const char* r = e["gameResult"] | "";
+        if (*r == 'W') w++;
+        else if (*r == 'L') l++;
+        else if (*r == 'T') ties++;
+      }
+      if (w + l + ties == 0) continue;
+      if (form.length()) form += "     ";
+      form += String(t["team"]["abbreviation"] | "") + " " + w + "-" + l + (ties ? "-" + String(ties) : "");
+    }
+    if (form.length()) out.push_back({"LAST 5 GAMES", form});
+
+    for (JsonVariantConst t : doc["injuries"].as<JsonArrayConst>()) {
+      String list;
+      int n = 0;
+      for (JsonVariantConst i : t["injuries"].as<JsonArrayConst>()) {
+        String st = i["status"] | "";
+        if (st != "Out" && st != "Doubtful" && st != "Questionable") continue;
+        if (n++ >= 3) break;
+        if (list.length()) list += ", ";
+        list += String(i["athlete"]["shortName"] | "");
+        String why = i["details"]["type"] | "";
+        list += (why.length() ? " (" + why + ") " : String(" ")) + lowerStatus(st);
+      }
+      if (list.length()) out.push_back({"INJURY REPORT - " + String(t["team"]["abbreviation"] | ""), list});
+    }
+  }
+  teamNews(g.league, g.away, out);
+  teamNews(g.league, g.home, out);
+  Serial.printf("[news] %s: %d items\n", g.eventId.c_str(), (int)out.size());
+  return ok || !out.empty();
+}
+
+// ---------------------------------------------------------- picked games --
+
+bool fetchEvent(const String& league, const String& eventId, Game& out) {
+  JsonDocument filter;
+  eventFilter(filter.to<JsonObject>());
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + league + "/scoreboard/" + eventId, doc, filter)) return false;
+  if ((doc["id"] | "")[0] == 0) return false;
+  parseEvent(doc.as<JsonVariantConst>(), out);
+  out.league = league;
+  return true;
+}
+
+bool fetchDayGames(const String& league, const String& yyyymmdd, std::vector<Game>& out) {
+  out.clear();
+  String url = String(SITE) + league + "/scoreboard?dates=" + yyyymmdd +
+               (league == "nfl" ? "&limit=50" : "&groups=80&limit=200");
+  JsonDocument filter;
+  JsonObject ev = filter["events"][0].to<JsonObject>();
+  ev["id"] = true;
+  ev["date"] = true;
+  ev["timeValid"] = true;
+  ev["week"]["text"] = true;
+  JsonObject c = ev["competitions"][0].to<JsonObject>();
+  c["neutralSite"] = true;
+  c["broadcasts"][0]["names"] = true;
+  c["status"]["type"]["state"] = true;
+  c["status"]["type"]["shortDetail"] = true;
+  c["notes"][0]["headline"] = true;
+  JsonObject cp = c["competitors"][0].to<JsonObject>();
+  cp["homeAway"] = true;
+  cp["score"] = true;
+  cp["curatedRank"]["current"] = true;
+  teamFieldsFilter(cp["team"].to<JsonObject>());  // no logos or venue: a Saturday has ~60 games
+
+  JsonDocument doc;
+  if (!fetchJson(url, doc, filter)) return false;
+  for (JsonVariantConst e : doc["events"].as<JsonArrayConst>()) {
+    Game g;
+    parseEvent(e, g);
+    if (g.state == "post" || g.eventId.isEmpty()) continue;
+    g.league = league;
+    out.push_back(g);
+  }
+  std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) {
+    if ((a.state == "in") != (b.state == "in")) return a.state == "in";  // live first
+    return a.start < b.start;
+  });
+  return true;
+}
+
 // ------------------------------------------------------------------ live --
 
 bool fetchLive(const String& league, const String& eventId, LiveData& d) {

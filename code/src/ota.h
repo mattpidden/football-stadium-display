@@ -41,8 +41,10 @@ Release latest();
 // keeps running the current version) if anything goes wrong; `error` says why.
 bool install(TFT_eSPI& tft, const Release& r, String& error);
 
-// Call from the main loop. Once a night (3-4 am local) checks for an update
-// and installs it, but only if `quiet` (no game on or coming up soon).
+// Call from the main loop. Checks GitHub once a day; a newer version is
+// installed at the first quiet moment (`quiet`: no game on or coming up soon)
+// between 1 and 6 am local, or, if the nights stay busy, at the first quiet
+// moment once it has waited a day.
 // Returns true if it drew over the screen (an install that failed): redraw.
 bool tick(TFT_eSPI& tft, bool quiet);
 

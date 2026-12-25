@@ -29,7 +29,20 @@ const char* const AGENT = "stadium-display";  // GitHub's API wants a User-Agent
 constexpr uint32_t CONFIRM_AFTER_US = 2 * 60 * 1000000ULL;  // 2 min running = good
 
 esp_timer_handle_t confirmTimer = nullptr;
-int checkedDay = -1;  // day of the year of the last nightly check
+// Update timing: check GitHub once a day (any time: a check is invisible),
+// then install at the first quiet moment overnight. If the nights aren't
+// quiet (e.g. outside the US, where games are on at night), install at the
+// first quiet moment once the update has waited a day.
+constexpr uint32_t FIRST_CHECK_MS = 15 * 60000UL;   // after boot
+constexpr uint32_t CHECK_EVERY_MS = 24 * 3600000UL;
+constexpr uint32_t RETRY_CHECK_MS = 3600000UL;      // GitHub unreachable
+constexpr uint32_t WAIT_FOR_NIGHT_MS = 24 * 3600000UL;
+constexpr uint32_t RETRY_INSTALL_MS = 6 * 3600000UL;  // after a failed install
+constexpr int NIGHT_FROM = 1, NIGHT_TO = 6;           // local hours [1, 6)
+uint32_t nextCheckAt = FIRST_CHECK_MS;
+bool havePending = false;
+Release pending;
+uint32_t pendingSince = 0, nextInstallAt = 0;
 
 bool pendingVerify() {
   esp_ota_img_states_t st;
@@ -276,17 +289,29 @@ bool install(TFT_eSPI& tft, const Release& r, String& error) {
 }
 
 bool tick(TFT_eSPI& tft, bool quiet) {
-  if (!quiet || !timeIsSet() || WiFi.status() != WL_CONNECTED) return false;
+  if (WiFi.status() != WL_CONNECTED) return false;
+  uint32_t ms = millis();
+  if ((int32_t)(ms - nextCheckAt) >= 0) {
+    Release r = latest();
+    nextCheckAt = ms + (r.ok ? CHECK_EVERY_MS : RETRY_CHECK_MS);
+    if (r.newer() && (!havePending || r.version != pending.version)) {
+      pending = r;
+      havePending = true;
+      pendingSince = nextInstallAt = ms;
+      Serial.printf("[ota] version %d available, installing at a quiet time\n", r.version);
+    }
+  }
+  if (!havePending || !quiet || !timeIsSet() || (int32_t)(ms - nextInstallAt) < 0) return false;
   time_t now = time(nullptr);
   struct tm lt;
   localtime_r(&now, &lt);
-  if (lt.tm_hour != 3 || lt.tm_yday == checkedDay) return false;
-  checkedDay = lt.tm_yday;
-  Release r = latest();
-  if (!r.newer()) return false;
+  bool night = lt.tm_hour >= NIGHT_FROM && lt.tm_hour < NIGHT_TO;
+  if (!night && ms - pendingSince < WAIT_FOR_NIGHT_MS) return false;
   String error;
-  install(tft, r, error);  // restarts if it worked
-  // It didn't: stay on this version and try again tomorrow night.
+  install(tft, pending, error);  // restarts if it worked
+  // It didn't: stay on this version and try again later.
+  Serial.printf("[ota] install failed: %s\n", error.c_str());
+  nextInstallAt = millis() + RETRY_INSTALL_MS;
   return true;
 }
 

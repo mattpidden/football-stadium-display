@@ -66,7 +66,9 @@ The interesting problems were where these meet:
 
 ## Features
 
-- **Home screen:** countdowns for up to 5 favourite teams, plus the College Football Playoff or the NFL playoffs.
+- **Home screen:** countdowns for up to 4 favourites: teams, the College Football Playoff or the NFL playoffs.
+- **Picked games:** choose up to 6 individual NFL or college games from the schedule (today and the next 6 days) and they show live like a favourite's game. If one clashes with another game, the display asks which to show. Each one is removed by itself once it's over.
+- **Game day:** for the 3 hours before a favourite's kickoff, a countdown with marquee lights and a ticker of the preview, the betting line, ESPN's win predictor, recent form, injury reports and team news headlines.
 - **Live game mode:** takes over when a favourite is playing.
   - Shows the score, the clock, down and distance, and timeouts.
   - Explains stoppages in big text, e.g. "TIMEOUT IOWA".
@@ -88,6 +90,7 @@ The interesting problems were where these meet:
 | --- | --- |
 | Hosyond 4.0" 320×480 ESP32-32E display (LCDWiki E32R40T) | ST7796S screen and XPT2046 resistive touch, with an ESP32 built in. [Pinout](https://www.lcdwiki.com/4.0inch_ESP32-32E_Display) |
 | 2 × BTF-Lighting FCOB WS2812B addressable LED strip, 180 LEDs | One for the field (cut to about 140 LEDs to fit around the sidelines) and one for the stands |
+| 1 × 5 V, 10 A power block | Powers the display and both LED strips. Its plug must fit your power socket |
 | 1 × capacitor | For the LED power supply |
 | 2 × resistors | One on each LED strip's data line |
 | Spare wire | Connecting the strips to the board and power |
@@ -130,7 +133,7 @@ The [assembly guide](docs/assembly-guide.md) goes through the build step by step
 | Field (sidelines) | GPIO 32 |
 | Stands | GPIO 25 |
 
-The field strip starts in the top-right corner of the field and runs clockwise. The firmware limits the LEDs to 3 A at 5 V.
+The field strip starts in the top-right corner of the field and runs clockwise. The firmware limits the LEDs to 3 A at 5 V. Power everything from a 5 V, 10 A power block.
 
 ## CAD files
 
@@ -161,7 +164,7 @@ This is the only time USB is needed. After this, updates arrive over Wi-Fi.
 
 1. Pick your Wi-Fi network and type the password.
 2. Choose your time zone.
-3. Pick up to 5 favourite teams.
+3. Pick up to 4 favourites.
 
 Then go to **Settings → Developer settings → Field LEDs** and line the LEDs up with your field:
 
@@ -173,18 +176,18 @@ Then go to **Settings → Developer settings → Field LEDs** and line the LEDs 
 | Setting | What it does |
 | --- | --- |
 | Change teams | Your favourite teams |
+| My games | Picked games: add from the schedule, or remove one, even while it's on |
 | Wi-Fi network | Which network the display connects to |
 | Time zone | Used for kickoff times and countdowns |
 | TV delay | Holds the display back to match your TV |
-| Flip screen | Turns the screen 180° |
 | Software update | Shows the version, checks for updates and installs them |
-| Developer settings | Touch calibration, field LED calibration, previews of every animation, and clearing the logo cache |
+| Developer settings | Touch calibration, field LED calibration, previews of every animation, clearing the logo cache, and flipping the screen 180° |
 
 All settings are kept through updates.
 
 ## Updates
 
-The display checks this repo's latest GitHub release once a night, between 3 and 4 am. It only installs when no favourite is playing and none kicks off in the next 3 hours. You can also check by hand in **Settings → Software update**.
+The display checks this repo's latest GitHub release once a day. It installs a new version at the first quiet moment overnight (1 to 6 am local time), when nothing it's showing is on or kicks off in the next 3 hours. If the nights are busy, for example outside the US where games are on overnight, it installs at the first quiet moment once the update has waited a day. You can also check by hand in **Settings → Software update**.
 
 The update is downloaded securely from GitHub and checked against GitHub's SHA-256 checksum for the file. If the new version doesn't keep running, the display goes back to the previous one by itself.
 

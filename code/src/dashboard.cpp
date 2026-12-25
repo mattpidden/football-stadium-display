@@ -6,6 +6,8 @@
 #include "espn.h"
 #include "leds.h"
 #include "fx.h"
+#include "gamepick.h"
+#include "picks.h"
 #include "live.h"
 #include "logos.h"
 #include "pregame.h"
@@ -21,9 +23,9 @@
 //   |    or a tapped team)      +------+
 //   |                           | #4   |
 //   |                           +------+
-//   |                           | #5   |
+//   |                           |GAMES |
 //   +---------------------------+------+
-// With a single favourite the big card uses the full width.
+// The GAMES card (picked games, see picks.h) sits right under the favourites.
 
 namespace {
 
@@ -51,12 +53,12 @@ struct MainMemo {
   long vals[4] = {-1, -1, -1, -1};
 } memo;
 String smallMemo[MAX_FAVS];
+String gamesMemo;
+String pickSig;  // picked games' states and scores, to redraw on a change
 
 bool isTeam(const Fav& f) { return f.kind == FavKind::NflTeam || f.kind == FavKind::CfbTeam; }
 
-Rect mainRect() {
-  return gFavs->count == 1 ? Rect{6, 6, 468, 308} : Rect{6, 6, 346, 308};
-}
+Rect mainRect() { return Rect{6, 6, 346, 308}; }
 Rect smallRect(int slot) { return {358, (int16_t)(6 + slot * 78), 116, 72}; }
 Rect gearRect() {
   Rect m = mainRect();
@@ -253,8 +255,14 @@ void drawMainCard(TFT_eSPI& tft) {
   tft.drawString(fitText(tft, formatKickoff(g.start, g.timeValid), m.w - 20, 4), cx, m.y + 258, 4);
   String where = g.tv;
   if (g.venue.length()) where += (where.length() ? "  -  " : "") + g.venue;
-  tft.setTextColor(col::muted, col::card);
-  tft.drawString(fitText(tft, where, m.w - 20, 2), cx, m.y + 288, 2);
+  if (pregameSnoozed && pinned < 0) {
+    // Peeking at the countdowns during the game-day window: say how to get back.
+    tft.setTextColor(col::gold, col::card);
+    tft.drawString("Tap here to go back to GAME DAY", cx, m.y + 288, 2);
+  } else {
+    tft.setTextColor(col::muted, col::card);
+    tft.drawString(fitText(tft, where, m.w - 20, 2), cx, m.y + 288, 2);
+  }
 
   drawMainDynamic(tft, true);
 }
@@ -312,6 +320,61 @@ void drawSmallCard(TFT_eSPI& tft, int slot) {
   drawSmallStatus(tft, slot, true);
 }
 
+// ----------------------------------------------------------- games card --
+// The picked game to feature on the card: a live one, else the soonest.
+int featuredPick() {
+  auto& list = picks::all();
+  int best = -1;
+  for (size_t i = 0; i < list.size(); i++) {
+    const picks::Entry& e = list[i];
+    if (e.loaded && e.game.state == "in") return i;
+    if (best < 0 || e.start < list[best].start) best = i;
+  }
+  return best;
+}
+
+void drawGamesStatus(TFT_eSPI& tft, bool force) {
+  int fi = featuredPick();
+  String s;
+  bool live = false;
+  if (fi < 0) {
+    s = "+ ADD";
+  } else {
+    const picks::Entry& e = picks::all()[fi];
+    live = e.loaded && e.game.state == "in";
+    if (live) s = "LIVE " + e.game.away.score + "-" + e.game.home.score;
+    else if (!timeIsSet()) s = "--";
+    else {
+      long rem = (long)(e.start - time(nullptr));
+      s = rem > 0 ? formatCountdownShort(rem) : "Soon";
+    }
+  }
+  if (!force && s == gamesMemo) return;
+  gamesMemo = s;
+  Rect r = smallRect(slotCount);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(live ? col::live : col::gold, col::card);
+  tft.setTextPadding(r.w - 14);
+  tft.drawString(s, r.x + r.w / 2 + 2, r.y + 61, 2);
+  tft.setTextPadding(0);
+}
+
+void drawGamesCard(TFT_eSPI& tft) {
+  Rect r = smallRect(slotCount);
+  auto& list = picks::all();
+  tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, col::card);
+  tft.fillRect(r.x, r.y + 10, 4, r.h - 20, col::accent);
+  String title = list.empty() ? "GAMES" : String(list.size()) + (list.size() == 1 ? " GAME" : " GAMES");
+  fx::bigText(tft, title, r.x + r.w / 2 + 2, r.y + 19, r.w - 16, TFT_WHITE, 2, col::accent, 2);
+  int fi = featuredPick();
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(col::muted, col::card);
+  String line = fi < 0 ? String("Pick any game") : picks::all()[fi].matchup();
+  tft.drawString(fitText(tft, line, r.w - 14, 2), r.x + r.w / 2 + 2, r.y + 41, 2);
+  tft.drawFastHLine(r.x + 10, r.y + 50, r.w - 20, col::panel);
+  drawGamesStatus(tft, true);
+}
+
 // -------------------------------------------------------------- refresh --
 void drawAll(TFT_eSPI& tft) {
   leds::off();  // no game on: stand and field glow faintly
@@ -323,6 +386,7 @@ void drawAll(TFT_eSPI& tft) {
   tft.fillScreen(col::bg);
   drawMainCard(tft);
   for (int s = 0; s < slotCount; s++) drawSmallCard(tft, s);
+  drawGamesCard(tft);
 }
 
 void ensureLogos(int i) {
@@ -358,16 +422,98 @@ bool refresh(int i) {
   return ok;
 }
 
+// One picked game's latest from ESPN. A game that's over is dropped (unless
+// the live view is still showing its final). Returns true if anything shown
+// changed.
+bool refreshPick(int i) {
+  picks::Entry& e = picks::all()[i];
+  Game g;
+  bool ok = fetchEvent(e.league, e.eventId, g);
+  Serial.printf("[dash] pick %s: %s %s\n", e.matchup().c_str(), ok ? "ok" : "FAILED",
+                ok ? g.state.c_str() : "");
+  long age = (long)(time(nullptr) - e.start);
+  if ((ok && g.state == "post") || (!ok && timeIsSet() && age > 18 * 3600)) {
+    if (!live::following(e.eventId)) {
+      picks::remove(i, false);  // over by itself
+      return true;
+    }
+  }
+  uint32_t wait = 60 * 1000;
+  if (ok) {
+    e.game = g;
+    e.loaded = true;
+    if (g.start && g.start != e.start) {
+      e.start = g.start;  // kickoff moved
+      picks::save();
+    }
+    long rem = (long)(g.start - time(nullptr));
+    if (g.state == "pre" && rem > 15 * 60) wait = 15 * 60 * 1000;
+  }
+  e.nextFetchMs = millis() + wait;
+  return ok;
+}
+
+String picksSignature() {
+  String s;
+  for (auto& e : picks::all()) {
+    s += e.eventId + e.game.state + e.game.away.score + e.game.home.score + (long)e.start + ";";
+  }
+  return s;
+}
+
+// Games that can take over the screen, in priority order: picked games set
+// ahead of favourites, then favourites (in their order), then other picked
+// games. Live and not already finished.
+bool liveCandidate(const Game& g) {
+  return g.valid && g.state == "in" && g.eventId.length() && !live::finished(g.eventId);
+}
+
+const Game* liveGame() {
+  for (int pass = 0; pass < 2; pass++) {
+    for (auto& e : picks::all()) {
+      if (e.aboveFavs == (pass == 0) && e.loaded && liveCandidate(e.game)) return &e.game;
+    }
+    if (pass == 0) {
+      for (int i = 0; i < gFavs->count; i++) {
+        if (liveCandidate(data[i].game)) return &data[i].game;
+      }
+    }
+  }
+  return nullptr;
+}
+
+// A picked game that's on, or starts within the game-day window.
+bool pickSoon() {
+  for (auto& e : picks::all()) {
+    if (e.loaded && e.game.state == "in") return true;
+    long rem = (long)(e.start - time(nullptr));
+    if (timeIsSet() && rem < pregame::WINDOW_SECS && rem > -4 * 3600) return true;
+  }
+  return false;
+}
+
+// Picked games the person removed: stop the live view if it was showing one.
+// True if it did (the dashboard needs drawing).
+bool applyRemovals() {
+  bool stopped = false;
+  for (const String& id : picks::takeRemoved()) {
+    if (live::following(id)) {
+      live::stop();
+      stopped = true;
+    }
+  }
+  return stopped;
+}
+
 }  // namespace
 
-// The favourite whose game should take over the screen: the first (highest
-// priority) one that's live and hasn't already had its final shown.
-int liveFav() {
+std::vector<FavGame> dashboardFavGames() {
+  std::vector<FavGame> out;
+  if (!gFavs) return out;
   for (int i = 0; i < gFavs->count; i++) {
-    const Game& g = data[i].game;
-    if (g.valid && g.state == "in" && g.eventId.length() && !live::finished(g.eventId)) return i;
+    if (data[i].loaded && data[i].game.valid) out.push_back({gFavs->items[i].name, data[i].game});
   }
-  return -1;
+  return out;
 }
 
 // A fun headline while each favourite loads ("FETCHING THE MIAMI ROSTER").
@@ -407,13 +553,17 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
     refresh(i);
     lastSig[i] = signature(data[i]);
   }
+  picks::load();
+  picks::takeRemoved();
+  if (!picks::all().empty()) showLoading(tft, "Checking the other games", "Your picked games");
+  for (int i = (int)picks::all().size() - 1; i >= 0; i--) refreshPick(i);  // may drop finished ones
+  pickSig = picksSignature();
   ota::markGood();  // schedules loaded: a freshly installed update works
   // Go straight to the right screen, without flashing the dashboard first:
   // a live favourite -> the live view (its loading screen, then the game),
   // kickoff soon -> the game-day screen (drawn on the first loop pass).
-  int li = liveFav();
-  if (li >= 0) {
-    live::begin(*gFavs, data[li].game);
+  if (const Game* lg = liveGame()) {
+    live::begin(*gFavs, *lg);
     live::redraw(tft);
   } else if (pregameSnoozed || pregameFav() < 0) {
     drawAll(tft);
@@ -421,10 +571,11 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
 }
 
 bool dashboardQuiet() {
-  return gFavs && !live::active() && liveFav() < 0 && pregameFav() < 0;
+  return gFavs && !live::active() && !liveGame() && pregameFav() < 0 && !pickSoon();
 }
 
 void dashboardResume(TFT_eSPI& tft) {
+  applyRemovals();  // e.g. the live game was removed from My games in Settings
   pregame::stop();  // the game-day screen redraws itself on the next pass
   if (live::active()) live::redraw(tft);
   else if (pregameSnoozed || pregameFav() < 0) drawAll(tft);
@@ -441,20 +592,33 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   }
 
   // Keep every favourite's next game up to date (one fetch per pass).
-  bool changed = false;
+  bool changed = false, fetched = false;
   for (int i = 0; i < gFavs->count; i++) {
     if ((int32_t)(millis() - data[i].nextFetchMs) >= 0) {
       refresh(i);
       String sig = signature(data[i]);
       changed = sig != lastSig[i];
       lastSig[i] = sig;
+      fetched = true;
       break;
+    }
+  }
+  if (!fetched) {
+    auto& list = picks::all();
+    for (size_t i = 0; i < list.size(); i++) {
+      if ((int32_t)(millis() - list[i].nextFetchMs) >= 0) {
+        refreshPick(i);
+        String sig = picksSignature();
+        changed = sig != pickSig;
+        pickSig = sig;
+        break;
+      }
     }
   }
 
   // A favourite is playing: the live view takes over the whole screen.
-  int li = liveFav();
-  if (li >= 0 && !live::following(data[li].game.eventId)) live::begin(*gFavs, data[li].game);
+  const Game* lg = liveGame();
+  if (lg && !live::following(lg->eventId)) live::begin(*gFavs, *lg);
   if (live::active()) {
     pregame::stop();
     live::Result r = live::tick(tft);
@@ -491,6 +655,13 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   TouchPoint p;
   if (touchTapped(p)) {
     if (gearTap().contains(p.x, p.y)) return DashAction::OpenSettings;
+    if (smallRect(slotCount).contains(p.x, p.y)) {  // GAMES card
+      gamepick::runMyGames(tft);
+      applyRemovals();
+      pickSig = picksSignature();
+      drawAll(tft);
+      return DashAction::None;
+    }
     for (int s = 0; s < slotCount; s++) {
       if (smallRect(s).contains(p.x, p.y)) {
         pinned = slotIdx[s];
@@ -504,6 +675,10 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
       drawAll(tft);
       return DashAction::None;
     }
+    if (pregameSnoozed && mainRect().contains(p.x, p.y)) {
+      pregameSnoozed = false;  // the game-day screen comes back on the next pass
+      return DashAction::None;
+    }
   }
 
   if (changed || pickMain() != mainIdx) {
@@ -512,6 +687,7 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
     lastTick = millis();
     drawMainDynamic(tft, false);
     for (int s = 0; s < slotCount; s++) drawSmallStatus(tft, s, false);
+    drawGamesStatus(tft, false);
   }
   return DashAction::None;
 }
