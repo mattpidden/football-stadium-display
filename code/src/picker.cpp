@@ -186,11 +186,15 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
       }
     }
     const Conference& conf = FBS_CONFERENCES[chosen];
-    showLoading(tft, String("Recruiting the ") + conf.name, "Loading teams");
-    std::vector<TeamEntry> teams;
-    if (!fetchConferenceTeams(conf.id, teams)) {
-      showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);
-      continue;
+    static std::vector<std::vector<TeamEntry>> confTeams(FBS_CONFERENCE_COUNT);  // each loads once
+    std::vector<TeamEntry>& teams = confTeams[chosen];
+    if (teams.empty()) {
+      showLoading(tft, String("Recruiting the ") + conf.name, "Loading teams");
+      if (!fetchConferenceTeams(conf.id, teams)) {
+        teams.clear();
+        showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);
+        continue;
+      }
     }
     if (pickCollegeTeam(tft, favs, conf.name, teams)) return true;
   }

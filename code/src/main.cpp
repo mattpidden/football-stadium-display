@@ -114,7 +114,7 @@ void loop() {
       runFavouritePicker(tft, favs);
       reload = true;
     }
-    if (reload) dashboardBegin(tft, favs);  // fetches every favourite again
+    if (reload) dashboardReload(tft, favs);  // fetches only new favourites
     else dashboardResume(tft);              // just redraw what we had
   }
   if (ota::tick(tft, dashboardQuiet())) dashboardResume(tft);  // nightly update check

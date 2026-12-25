@@ -34,6 +34,7 @@ constexpr int SMALL = 40;  // small-card logo size
 constexpr uint32_t PIN_MS = 2 * 60 * 1000;  // tapped card stays big this long
 
 const Favs* gFavs = nullptr;
+Favs shownFavs;  // a copy of the favourites `data` was loaded for
 FavData data[MAX_FAVS];
 String lastSig[MAX_FAVS];
 
@@ -542,6 +543,18 @@ int pregameFav() {
   return -1;
 }
 
+// Goes straight to the right screen, without flashing the dashboard first:
+// a live game -> the live view (its loading screen, then the game), kickoff
+// soon -> the game-day screen (drawn on the next loop pass).
+static void showRightScreen(TFT_eSPI& tft) {
+  if (const Game* lg = liveGame()) {
+    live::begin(*gFavs, *lg);
+    live::redraw(tft);
+  } else if (pregameSnoozed || pregameFav() < 0) {
+    drawAll(tft);
+  }
+}
+
 void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   gFavs = &favs;
   pinned = -1;
@@ -558,16 +571,49 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   if (!picks::all().empty()) showLoading(tft, "Checking the other games", "Your picked games");
   for (int i = (int)picks::all().size() - 1; i >= 0; i--) refreshPick(i);  // may drop finished ones
   pickSig = picksSignature();
+  shownFavs = favs;
   ota::markGood();  // schedules loaded: a freshly installed update works
-  // Go straight to the right screen, without flashing the dashboard first:
-  // a live favourite -> the live view (its loading screen, then the game),
-  // kickoff soon -> the game-day screen (drawn on the first loop pass).
-  if (const Game* lg = liveGame()) {
-    live::begin(*gFavs, *lg);
-    live::redraw(tft);
-  } else if (pregameSnoozed || pregameFav() < 0) {
-    drawAll(tft);
+  showRightScreen(tft);
+}
+
+void dashboardReload(TFT_eSPI& tft, const Favs& favs) {
+  gFavs = &favs;
+  pinned = -1;
+  pregame::stop();
+  applyRemovals();  // picked games removed in Settings
+  pickSig = picksSignature();
+  FavData old[MAX_FAVS];
+  String oldSig[MAX_FAVS];
+  for (int j = 0; j < shownFavs.count; j++) {
+    old[j] = std::move(data[j]);
+    oldSig[j] = lastSig[j];
   }
+  showLoading(tft, "Updating your teams", "Back in a moment");
+  for (int i = 0; i < favs.count; i++) {
+    const Fav& f = favs.items[i];
+    int j = -1;
+    for (int k = 0; k < shownFavs.count && j < 0; k++) {
+      const Fav& o = shownFavs.items[k];
+      if (o.kind == f.kind && strcmp(o.id, f.id) == 0) j = k;
+    }
+    if (j >= 0) {  // still a favourite: keep what we have
+      data[i] = std::move(old[j]);
+      lastSig[i] = oldSig[j];
+      ensureLogos(i);  // only downloads if the logo cache was cleared
+    } else {
+      data[i] = FavData();
+      showLoading(tft, loadingPhrase(f, i), "Getting the next game");
+      refresh(i);
+      lastSig[i] = signature(data[i]);
+    }
+  }
+  for (int i = favs.count; i < MAX_FAVS; i++) data[i] = FavData();
+  shownFavs = favs;
+  // A live game we're following stays on if it's still one to show.
+  const Game* lg = liveGame();
+  if (live::active() && !(lg && live::following(lg->eventId))) live::stop();
+  if (live::active()) live::redraw(tft);
+  else showRightScreen(tft);
 }
 
 bool dashboardQuiet() {

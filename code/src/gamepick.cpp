@@ -120,26 +120,99 @@ String favOwner(const Game& g) {
   return "";
 }
 
+// ---- the schedule, loaded in bulk ----
+// Both leagues for 3 days at a time, so switching tab or day is instant.
+// Kept while "My games" is open, and reloaded after a few minutes.
+constexpr int CHUNK = 3;
+constexpr uint32_t FRESH_MS = 5 * 60 * 1000;
+constexpr uint32_t MIN_BLOCK = 50000;  // keep room for the next download
+
+struct DayList {
+  bool loaded = false, ok = false;
+  uint32_t atMs = 0;
+  std::vector<Game> games;
+};
+DayList gDays[2][DAYS_AHEAD + 1];  // [nfl][day]
+String gDay0;                      // today's date when gDays was filled
+
+const char* leagueOf(int nfl) { return nfl ? "nfl" : "college-football"; }
+
+bool needsLoad(const DayList& d) { return !d.loaded || millis() - d.atMs > FRESH_MS; }
+
+void freeDay(DayList& d) {
+  d = DayList();
+  d.games.shrink_to_fit();
+}
+
+void clearCache() {
+  for (auto& lg : gDays)
+    for (DayList& d : lg) freeDay(d);
+  gDay0 = "";
+}
+
+void loadingBar(TFT_eSPI& tft, int done, int total) {
+  const int x = 90, y = 232, w = 300, h = 12;
+  tft.fillRoundRect(x, y, w, h, 6, col::panel);
+  int fw = total ? w * done / total : 0;
+  if (fw > 0) tft.fillRoundRect(x, y, max(fw, h), h, 6, col::accent);
+}
+
+void fetchDay(int nfl, int day) {
+  DayList& d = gDays[nfl][day];
+  d.ok = fetchDayGames(leagueOf(nfl), dayKey(day), d.games);
+  d.loaded = true;
+  d.atMs = millis();
+  if (!d.ok) d.games.clear();
+}
+
+// Makes sure both leagues are loaded for the 3-day block holding `day`.
+void ensureBlock(TFT_eSPI& tft, int day) {
+  if (gDay0 != dayKey(0)) {  // past midnight: day numbers have moved
+    clearCache();
+    gDay0 = dayKey(0);
+  }
+  int from = day / CHUNK * CHUNK, to = min(from + CHUNK - 1, DAYS_AHEAD);
+  int todo = 0;
+  for (int n = 0; n < 2; n++)
+    for (int d = from; d <= to; d++) todo += needsLoad(gDays[n][d]);
+  if (!todo) return;
+  if (ESP.getMaxAllocHeap() < MIN_BLOCK) {  // short on memory: drop the other days
+    for (int n = 0; n < 2; n++)
+      for (int d = 0; d <= DAYS_AHEAD; d++)
+        if (d < from || d > to) freeDay(gDays[n][d]);
+  }
+  String range = from == to ? dayLabel(from) : dayLabel(from) + " to " + dayLabel(to);
+  showLoading(tft, "Reading the TV listings", "College and NFL, " + range);
+  int done = 0;
+  loadingBar(tft, 0, todo);
+  for (int d = from; d <= to; d++) {
+    for (int n = 0; n < 2; n++) {
+      if (!needsLoad(gDays[n][d])) continue;
+      fetchDay(n, d);
+      loadingBar(tft, ++done, todo);
+    }
+  }
+  Serial.printf("[games] days %d-%d loaded, heap %u, max block %u\n", from, to, ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
+}
+
 void runAddGames(TFT_eSPI& tft) {
   constexpr int ROWS = 5, ROW_Y = 94, ROW_H = 38;
   const Rect tabC{8, 50, 112, 36}, tabN{124, 50, 76, 36};
   const Rect bPrevDay{212, 50, 44, 36}, bNextDay{428, 50, 44, 36};
   const Rect bPrev{8, 286, 96, 30}, bNext{376, 286, 96, 30};
+  const Rect listArea{8, ROW_Y, 464, ROWS * ROW_H};
   auto rowRect = [](int i) { return Rect{8, (int16_t)(ROW_Y + i * ROW_H), 464, ROW_H - 4}; };
 
   static bool nfl = false;  // remembers the last league
   int day = 0, page = 0;
-  std::vector<Game> games;
-  bool loaded = false, failed = false;
 
   for (;;) {
-    String league = nfl ? "nfl" : "college-football";
-    if (!loaded) {
-      showLoading(tft, "Reading the TV listings", (nfl ? "NFL games, " : "College games, ") + dayLabel(day));
-      failed = !fetchDayGames(league, dayKey(day), games);
-      loaded = true;
-      page = 0;
-    }
+    ensureBlock(tft, day);  // instant unless this block isn't loaded yet (or is old)
+    DayList& dl = gDays[nfl][day];
+    const std::vector<Game>& games = dl.games;
+    bool failed = !dl.ok;
+    if (page * ROWS >= (int)games.size()) page = 0;
     int pages = max<int>(1, (games.size() + ROWS - 1) / ROWS);
 
     auto& list = picks::all();
@@ -156,7 +229,7 @@ void runAddGames(TFT_eSPI& tft) {
 
     if (failed) {
       drawCentered(tft, "Can't reach ESPN", 170, 4, col::danger, col::bg);
-      drawCentered(tft, "Tap a tab or a day to try again.", 200, 2, col::muted, col::bg);
+      drawCentered(tft, "Tap here to try again.", 200, 2, col::muted, col::bg);
     } else if (games.empty()) {
       drawCentered(tft, "No games left to play this day", 170, 4, col::muted, col::bg);
     }
@@ -202,10 +275,16 @@ void runAddGames(TFT_eSPI& tft) {
 
     TouchPoint p = waitTap();
     if (BACK_TAP.contains(p.x, p.y)) return;
-    if (tabC.contains(p.x, p.y) && (nfl || failed)) { nfl = false; loaded = false; continue; }
-    if (tabN.contains(p.x, p.y) && (!nfl || failed)) { nfl = true; loaded = false; continue; }
-    if (day > 0 && bPrevDay.contains(p.x, p.y)) { day--; loaded = false; continue; }
-    if (day < DAYS_AHEAD && bNextDay.contains(p.x, p.y)) { day++; loaded = false; continue; }
+    if (tabC.contains(p.x, p.y) && nfl) { nfl = false; page = 0; continue; }
+    if (tabN.contains(p.x, p.y) && !nfl) { nfl = true; page = 0; continue; }
+    if (day > 0 && bPrevDay.contains(p.x, p.y)) { day--; page = 0; continue; }
+    if (day < DAYS_AHEAD && bNextDay.contains(p.x, p.y)) { day++; page = 0; continue; }
+    if (failed && listArea.contains(p.x, p.y)) {
+      showLoading(tft, "Reading the TV listings",
+                  (nfl ? "NFL games, " : "College games, ") + dayLabel(day));
+      fetchDay(nfl, day);
+      continue;
+    }
     if (pages > 1 && page > 0 && bPrev.contains(p.x, p.y)) { page--; continue; }
     if (pages > 1 && page < pages - 1 && bNext.contains(p.x, p.y)) { page++; continue; }
     for (int i = 0; i < ROWS; i++) {
@@ -242,6 +321,9 @@ String pickStatus(const picks::Entry& e) {
 }  // namespace
 
 void runMyGames(TFT_eSPI& tft) {
+  struct FreeOnExit {
+    ~FreeOnExit() { clearCache(); }  // the schedule's memory goes back to the dashboard
+  } freeOnExit;
   const Rect bAdd{330, 5, 144, 34};
   auto rowRect = [](int i) { return Rect{8, (int16_t)(52 + i * 44), 464, 40}; };
   for (;;) {

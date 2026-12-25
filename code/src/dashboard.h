@@ -10,6 +10,9 @@ enum class DashAction { None, OpenSettings };
 
 // Fetches every favourite's next game, then draws the dashboard.
 void dashboardBegin(TFT_eSPI& tft, const Favs& favs);
+// Back from Settings after the teams changed (or the logo cache was
+// cleared): keeps every favourite that's still there, fetches only new ones.
+void dashboardReload(TFT_eSPI& tft, const Favs& favs);
 // Back from Settings with nothing to reload: redraw whatever was showing
 // (dashboard, game day or live game) from the data already loaded.
 void dashboardResume(TFT_eSPI& tft);

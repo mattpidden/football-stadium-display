@@ -171,9 +171,11 @@ void begin(TFT_eSPI& tft, const Favs& favs, const FavData& data) {
   gData = &data;
   gFavs = &favs;
   on = true;
-  if (eventId != data.game.eventId) news.clear();  // a different game
+  if (eventId != data.game.eventId || news.empty()) {  // a different game, or none yet
+    news.clear();
+    newsAt = millis() - NEWS_EVERY_MS + NEWS_FIRST_MS;  // fetch shortly
+  }  // else back from the dashboard or Settings: the news we have is still fresh
   eventId = data.game.eventId;
-  newsAt = millis() - NEWS_EVERY_MS + NEWS_FIRST_MS;  // fetch shortly
   buildTicker(favs, data.game);
   tickerIdx = 0;
   tickerAt = bulbAt = millis();
