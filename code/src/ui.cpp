@@ -117,3 +117,52 @@ int drawWrapped(TFT_eSPI& tft, const String& text, int cx, int y, int maxW, uint
   }
   return lines;
 }
+
+// ---- news card (game-day and off-season tickers) ----
+namespace {
+// How many lines drawWrapped would need (same rule: break at spaces).
+int wrapLines(TFT_eSPI& tft, const String& text, int maxW, uint8_t font) {
+  String rest = text;
+  int lines = 0;
+  while (rest.length()) {
+    lines++;
+    if (tft.textWidth(rest, font) <= maxW) break;
+    int cut = -1;
+    for (int i = 1; i < (int)rest.length(); i++) {
+      if (rest[i] == ' ' && tft.textWidth(rest.substring(0, i), font) <= maxW) cut = i;
+    }
+    if (cut < 0) break;
+    rest = rest.substring(cut + 1);
+  }
+  return lines;
+}
+
+}  // namespace
+
+void drawNewsCard(TFT_eSPI& tft, const Rect& r, const String& tag, const String& s) {
+  tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, col::card);
+  const int maxW = r.w - 24, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  if (tag.length()) {
+    // Small gold heading, then one big line or two small ones underneath.
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(col::gold, col::card);
+    tft.drawString(tag, cx, r.y + 6, 2);
+    const int top = r.y + 24, h = r.h - 26;
+    if (wrapLines(tft, s, maxW, 4) == 1) {
+      drawWrapped(tft, s, cx, top + h / 2 - 13, maxW, 4, 26, 1, col::text, col::card);
+    } else {
+      int n = min(wrapLines(tft, s, maxW, 2), 2);
+      drawWrapped(tft, s, cx, top + h / 2 - n * 9, maxW, 2, 18, 2, col::text, col::card);
+    }
+    return;
+  }
+  // Big font if it fits on two lines, else the small one.
+  int n = wrapLines(tft, s, maxW, 4);
+  if (n <= 2) {
+    drawWrapped(tft, s, cx, cy - n * 13, maxW, 4, 26, 2, col::text, col::card);
+  } else {
+    n = min(wrapLines(tft, s, maxW, 2), 3);
+    drawWrapped(tft, s, cx, cy - n * 9, maxW, 2, 18, 3, col::text, col::card);
+  }
+}
+

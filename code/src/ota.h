@@ -18,11 +18,14 @@ namespace ota {
 
 int version();  // FW_VERSION
 
-// Call first thing in setup(). After an update, arms the "keeps running"
-// check that confirms the new version (otherwise it's rolled back).
+// Call first thing in setup(). Logs the version and whether it's on trial.
 void bootCheck();
-// The app is working (schedules loaded): confirm the new version now.
-void markGood();
+// A new version is only confirmed (kept after a restart) once it has shown it
+// can do everything it needs to fetch the next one: the dashboard loaded, an
+// ESPN download worked, and GitHub's releases answered. Until then a restart
+// (power cut, crash, watchdog) goes back to the previous version.
+void appReady();   // the dashboard has loaded
+void networkOk();  // a download from ESPN worked (called by net.cpp)
 
 struct Release {
   bool ok = false;       // the check worked

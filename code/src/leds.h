@@ -27,6 +27,7 @@ enum class Fx : uint8_t {
   Pulse,     // flash of a fading to b over `period` ms
   Towers,    // floodlights: 12 banks of a switch on, one every `period` ms
   Fingers,   // four blocks of a light one at a time (every `period` ms), over dim b
+  Calendar,  // off-season: one LED per day to go (period = days), today's pulsing
 };
 
 void begin();

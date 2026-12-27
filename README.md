@@ -78,6 +78,8 @@ The interesting problems were where these meet:
   - When there's no game, the field glows dimly.
 - **Stand LEDs:** light up in the team colours, in time with the screen animations. When there's no game they glow a faint white to light the inside of the display.
 - **TV delay:** holds the display back so it doesn't spoil what you see on TV.
+- **Off-season:** when none of your teams plays for weeks, a countdown to the new season, team news (the draft, signings, transfers) and lore, with the stand LEDs as a calendar: one LED per day to go.
+- **No Wi-Fi badge:** shows when the connection drops, and everything refreshes when it's back.
 - **Night mode:** overnight (11 PM to 6 AM by default), when no game is on, the stadium lights go off or to a faint glow and the screen dims. Games still show as normal. Tap the screen to wake it.
 - **Over-the-air updates:** the display installs new releases from this repo by itself overnight.
 
@@ -181,7 +183,7 @@ Then go to **Settings → Developer settings → Field LEDs** and line the LEDs 
 | Wi-Fi network | Which network the display connects to |
 | Time zone | Used for kickoff times and countdowns |
 | TV delay | Holds the display back to match your TV |
-| Night mode | Hours, stadium lights (off or faint) and screen (normal, dim or off) overnight |
+| Screen & night | Screen brightness, and night mode: hours, stadium lights (off or faint) and the screen overnight |
 | Software update | Shows the version, checks for updates and installs them |
 | Developer settings | Touch calibration, field LED calibration, previews of every animation, clearing the logo cache, and flipping the screen 180° |
 

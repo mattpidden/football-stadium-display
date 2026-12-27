@@ -6,14 +6,17 @@
 // as normal. A tap wakes the screen for a couple of minutes.
 namespace night {
 
-enum class Screen : uint8_t { Normal, Dim, Off };
+// The screen at night. (Stored as numbers: don't reorder.)
+enum class Screen : uint8_t { Normal, Dim, Off, Low };  // Normal = same as the day
 
 struct Settings {
   bool on = true;
   uint8_t from = 23, to = 6;  // local hours: 11 PM to 6 AM
   bool faint = false;         // LEDs: false = off, true = a faint glow
   Screen screen = Screen::Dim;
+  uint8_t day = 3;  // daytime screen brightness: DAY_LEVELS index (100%)
 };
+constexpr int DAY_LEVEL_COUNT = 4;
 Settings load();
 void save(const Settings& s);
 
@@ -29,7 +32,7 @@ void poke();
 
 // "11 PM"
 String hourLabel(int h);
-// The Settings screen.
+// The Settings screen: daytime brightness and night mode.
 void runSettings(TFT_eSPI& tft);
 
 }  // namespace night

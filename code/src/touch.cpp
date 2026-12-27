@@ -1,4 +1,5 @@
 #include "touch.h"
+#include "watchdog.h"
 #include <Preferences.h>
 #include "console.h"
 #include "ui.h"
@@ -16,7 +17,7 @@ namespace {
 // Averaged raw reading of one press (waits for the press, then the release).
 void readPress(TFT_eSPI& tft, uint16_t& rx, uint16_t& ry) {
   for (;;) {
-    while (tft.getTouchRawZ() < PRESS_Z) delay(5);
+    while (tft.getTouchRawZ() < PRESS_Z) { watchdog::feed(); delay(5); }
     delay(40);  // let the finger settle
     uint32_t sx = 0, sy = 0;
     int n = 0;
@@ -103,7 +104,7 @@ void touchCalibrate(TFT_eSPI& tft) {
     drawButton(tft, done, "Done", col::accent, col::text, 4);
     bool ok = false;
     for (;;) {
-      while (tft.getTouchRawZ() < PRESS_Z) delay(5);
+      while (tft.getTouchRawZ() < PRESS_Z) { watchdog::feed(); delay(5); }
       uint16_t x, y;
       bool got = tft.getTouch(&x, &y, PRESS_Z);
       uint32_t up = millis();
@@ -153,6 +154,7 @@ void touchBegin(TFT_eSPI& tft) {
 }
 
 bool touchTapped(TouchPoint& p) {
+  watchdog::feed();  // every screen waiting for a tap comes through here
   // Serial console runs from here so it works in every screen's loop.
   consolePoll();
   if (consoleTakeTap(p.x, p.y)) return true;

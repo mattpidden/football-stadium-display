@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "watchdog.h"
 #include <TFT_eSPI.h>
 #include <WiFi.h>
 
@@ -7,6 +8,7 @@
 #include "favs.h"
 #include "leds.h"
 #include "night.h"
+#include "busy.h"
 #include "logos.h"
 #include "ota.h"
 #include "picker.h"
@@ -81,6 +83,7 @@ void runSelfTest() {
 
 void setup() {
   Serial.begin(115200);
+  watchdog::begin();  // a hang restarts the board instead of freezing it
   ota::bootCheck();  // after an update: confirm it once it's running fine
   leds::begin();  // field white, stand dark
   pinMode(TFT_BL, OUTPUT);
@@ -88,7 +91,8 @@ void setup() {
 
   tft.init();
   tft.setRotation(loadRotation());  // landscape, 480x320, either way up
-  night::begin();  // backlight on PWM, so night mode can dim it
+  night::begin();    // backlight on PWM, so night mode can dim it
+  busy::begin(tft);  // spinner during slow background downloads
   tft.fillScreen(col::bg);
 
   consoleBegin(tft);
@@ -109,7 +113,27 @@ void setup() {
   dashboardBegin(tft, favs);
 }
 
+// Wi-Fi down for over 10 s: a "NO WI-FI" badge, drawn again every couple of
+// seconds (the screen underneath redraws itself). Back online: a full redraw
+// clears it, and anything that was due gets fetched straight away.
+void showOffline() {
+  static bool shown = false;
+  static uint32_t drawnAt = 0;
+  if (wifiui::offlineMs() > 10000) {
+    if (!shown || millis() - drawnAt >= 2000) {
+      wifiui::drawOfflineBadge(tft);
+      shown = true;
+      drawnAt = millis();
+    }
+  } else if (shown) {
+    shown = false;
+    dashboardRefreshAll();
+    dashboardResume(tft);
+  }
+}
+
 void loop() {
+  watchdog::feed();
   if (dashboardLoop(tft) == DashAction::OpenSettings) {
     bool reload = runSettings(tft, favs);
     if (favs.count == 0) {
@@ -121,5 +145,7 @@ void loop() {
     else dashboardResume(tft);              // just redraw what we had
   }
   if (ota::tick(tft, dashboardQuiet())) dashboardResume(tft);  // nightly update check
+  wifiui::keepAlive();
+  showOffline();
   delay(5);
 }

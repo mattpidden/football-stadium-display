@@ -44,6 +44,9 @@ extern const Rect BACK_BTN;
 // Where a tap counts as Back/Done: the whole left end of the header bar, not
 // just the drawn button (the corner is where resistive touch is least accurate).
 extern const Rect BACK_TAP;
+// A ticker card: an optional small gold tag over the text, which gets the
+// biggest font that fits (wrapped to 2-3 lines).
+void drawNewsCard(TFT_eSPI& tft, const Rect& r, const String& tag, const String& text);
 void drawHeader(TFT_eSPI& tft, const char* title, const char* backLabel = nullptr);
 void drawCentered(TFT_eSPI& tft, const String& s, int16_t y, uint8_t font,
                   uint16_t fg, uint16_t bg);

@@ -64,6 +64,10 @@ struct NewsItem {
 // predictor, both teams' last 5 games, injuries (NFL only) and recent news
 // headlines about either team. A few requests (~0.5 MB streamed, filtered).
 bool fetchGameNews(const Game& g, std::vector<NewsItem>& out);
+// Up to 4 recent headlines about one team (the last 3 weeks): draft picks,
+// signings, transfers, coaching news. Appended to `out`, tagged "ABBR NEWS".
+// Only team.id, abbr and name are used.
+bool fetchTeamNews(const String& league, const Side& team, std::vector<NewsItem>& out);
 
 // ---- picked games ----
 // One game's latest status, score and details (/scoreboard/{eventId}).

@@ -221,9 +221,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     drawButton(tft, bTz, "Time zone", col::panelHi, col::text, 4);
     String delay = "TV delay: " + delayLabel(loadTvDelay());
     drawButton(tft, bDelay, delay.c_str(), col::panelHi, col::text, 4);
-    night::Settings ns = night::load();
-    String nl = ns.on ? "Night " + night::hourLabel(ns.from) + "-" + night::hourLabel(ns.to)
-                      : String("Night mode: Off");
+    String nl = "Screen & night";
     drawButton(tft, bNight, fitText(tft, nl, bNight.w - 16, 4).c_str(), col::panelHi, col::text, 4);
     drawButton(tft, bUpdate, "Software update", col::panelHi, col::text, 4);
     drawButton(tft, bDev, "Developer", col::panel, col::muted, 4);

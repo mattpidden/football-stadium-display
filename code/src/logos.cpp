@@ -13,6 +13,24 @@
 
 namespace {
 bool fsOk = false;
+// Logos that just failed to download, so the live view (which checks every
+// 10 s) doesn't freeze on the same failing download over and over.
+struct Failed {
+  String key;
+  uint32_t at;
+};
+std::vector<Failed> failed;
+constexpr uint32_t RETRY_FAILED_MS = 30 * 60000;
+
+bool recentlyFailed(const String& key) {
+  for (size_t i = 0; i < failed.size(); i++) {
+    if (failed[i].key != key) continue;
+    if (millis() - failed[i].at < RETRY_FAILED_MS) return true;
+    failed.erase(failed.begin() + i);
+    return false;
+  }
+  return false;
+}
 const char* const DIR = "/logo";
 constexpr int MAX_SIZE = 128;
 // Card / background colour in PNGdec's 0x00BBGGRR order, for alpha blending.
@@ -75,12 +93,14 @@ void clearLogoCache() {
   }
   dir.close();
   for (auto& n : names) LittleFS.remove(n);
+  failed.clear();
 }
 
 bool ensureLogo(const String& href, int size, bool onBg) {
   if (!fsOk || href.isEmpty() || size > MAX_SIZE) return false;
   String path = cachePath(href, size, onBg);
   if (cached(path)) return true;
+  if (recentlyFailed(path)) return false;
   if (LittleFS.totalBytes() - LittleFS.usedBytes() < 64 * 1024) clearLogoCache();
 
   size_t len = 0;
@@ -89,6 +109,7 @@ bool ensureLogo(const String& href, int size, bool onBg) {
   if (!data && code == 404) data = fetchBytes(resizerUrl(href, size, false), len, 32768, code);
   if (!data) {
     Serial.printf("[logos] download failed (%d): %s\n", code, href.c_str());
+    if (failed.size() < 32) failed.push_back({path, millis()});
     return false;
   }
 
@@ -115,6 +136,7 @@ bool ensureLogo(const String& href, int size, bool onBg) {
   free(data);
   Serial.printf("[logos] %s %dpx (%u B png) %s\n", href.c_str(), size, (unsigned)len,
                 ok ? "cached" : "FAILED");
+  if (!ok && failed.size() < 32) failed.push_back({path, millis()});
   return ok;
 }
 

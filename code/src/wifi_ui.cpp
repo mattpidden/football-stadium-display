@@ -1,5 +1,6 @@
 #include "wifi_ui.h"
 
+#include "watchdog.h"
 #include <Preferences.h>
 #include <WiFi.h>
 
@@ -50,6 +51,7 @@ ConnResult connectWithProgress(TFT_eSPI& tft, const String& ssid,
   uint32_t lastAnim = 0;
   int frame = 0;
   while (millis() - start < timeoutMs) {
+    watchdog::feed();
     wl_status_t st = WiFi.status();
     if (st == WL_CONNECTED) return ConnResult::Ok;
     if (st == WL_CONNECT_FAILED) {
@@ -481,6 +483,46 @@ void savedNetworkDown(TFT_eSPI& tft, const String& ssid, const String& pass, Con
   }
 }
 }  // namespace
+
+namespace {
+uint32_t downSince = 0;  // millis() when Wi-Fi dropped, 0 = connected
+}
+
+uint32_t offlineMs() { return downSince ? millis() - downSince : 0; }
+
+void drawOfflineBadge(TFT_eSPI& tft) {
+  const int x = 6, y = 292, w = 106, h = 24;
+  tft.fillRoundRect(x, y, w, h, h / 2, col::danger);
+  // Wi-Fi fan with a slash through it.
+  int cx = x + 17, cy = y + 18;
+  tft.drawArc(cx, cy, 12, 10, 135, 225, TFT_WHITE, col::danger, false);
+  tft.drawArc(cx, cy, 7, 5, 135, 225, TFT_WHITE, col::danger, false);
+  tft.fillCircle(cx, cy - 1, 2, TFT_WHITE);
+  tft.drawLine(cx - 9, cy - 13, cx + 7, cy + 1, TFT_WHITE);
+  tft.drawLine(cx - 8, cy - 14, cx + 8, cy, col::danger);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(TFT_WHITE, col::danger);
+  tft.drawString("NO WI-FI", x + 34, y + h / 2 + 1, 2);
+}
+
+void keepAlive() {
+  static uint32_t lastTry = 0;
+  if (WiFi.status() == WL_CONNECTED) {
+    if (downSince) Serial.printf("[wifi] back after %lu s\n", (millis() - downSince) / 1000);
+    downSince = 0;
+    return;
+  }
+  if (!downSince) {
+    downSince = millis() | 1;
+    Serial.println("[wifi] connection lost");
+  }
+  // Give auto-reconnect 30 s, then nudge it every 30 s (doesn't block).
+  if (millis() - downSince >= 30000 && millis() - lastTry >= 30000) {
+    lastTry = millis();
+    Serial.println("[wifi] reconnecting");
+    WiFi.reconnect();
+  }
+}
 
 void connectBlocking(TFT_eSPI& tft) {
   WiFi.persistent(false);  // we store credentials ourselves (Preferences)

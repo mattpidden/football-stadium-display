@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "espn.h"
+#include "net.h"
 #include "touch.h"
 #include "ui.h"
 
@@ -86,6 +87,7 @@ Choice waitMenu(const Favs& favs, bool allowBack, bool wizard = true) {
 bool pickNfl(TFT_eSPI& tft, Favs& favs) {
   if (nflDivisions.empty()) {
     showLoading(tft, "Calling the league office", "Loading NFL teams");
+    NetForeground fg;
     if (!fetchNflDivisions(nflDivisions)) {
       showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);
       return false;
@@ -190,6 +192,7 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
     std::vector<TeamEntry>& teams = confTeams[chosen];
     if (teams.empty()) {
       showLoading(tft, String("Recruiting the ") + conf.name, "Loading teams");
+      NetForeground fg;
       if (!fetchConferenceTeams(conf.id, teams)) {
         teams.clear();
         showMessage(tft, "Couldn't load teams", "Check your Wi-Fi and try again.", col::danger);

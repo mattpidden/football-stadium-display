@@ -62,51 +62,13 @@ void buildTicker(const Favs& favs, const Game& g) {
   }
 }
 
-// How many lines drawWrapped would need (same rule: break at spaces).
-int wrapLines(TFT_eSPI& tft, const String& text, int maxW, uint8_t font) {
-  String rest = text;
-  int lines = 0;
-  while (rest.length()) {
-    lines++;
-    if (tft.textWidth(rest, font) <= maxW) break;
-    int cut = -1;
-    for (int i = 1; i < (int)rest.length(); i++) {
-      if (rest[i] == ' ' && tft.textWidth(rest.substring(0, i), font) <= maxW) cut = i;
-    }
-    if (cut < 0) break;
-    rest = rest.substring(cut + 1);
-  }
-  return lines;
-}
-
 void drawTicker(TFT_eSPI& tft) {
-  tft.fillRoundRect(TICKER.x, TICKER.y, TICKER.w, TICKER.h, 10, col::card);
-  if (ticker.empty()) return;
-  const NewsItem& item = ticker[tickerIdx % ticker.size()];
-  const String& s = item.text;
-  const int maxW = TICKER.w - 24, cx = TICKER.x + TICKER.w / 2, cy = TICKER.y + TICKER.h / 2;
-  if (item.tag.length()) {
-    // Small gold heading, then one big line or two small ones underneath.
-    tft.setTextDatum(TC_DATUM);
-    tft.setTextColor(col::gold, col::card);
-    tft.drawString(item.tag, cx, TICKER.y + 6, 2);
-    const int top = TICKER.y + 24, h = TICKER.h - 26;
-    if (wrapLines(tft, s, maxW, 4) == 1) {
-      drawWrapped(tft, s, cx, top + h / 2 - 13, maxW, 4, 26, 1, col::text, col::card);
-    } else {
-      int n = min(wrapLines(tft, s, maxW, 2), 2);
-      drawWrapped(tft, s, cx, top + h / 2 - n * 9, maxW, 2, 18, 2, col::text, col::card);
-    }
+  if (ticker.empty()) {
+    tft.fillRoundRect(TICKER.x, TICKER.y, TICKER.w, TICKER.h, 10, col::card);
     return;
   }
-  // Big font if it fits on two lines, else the small one.
-  int n = wrapLines(tft, s, maxW, 4);
-  if (n <= 2) {
-    drawWrapped(tft, s, cx, cy - n * 13, maxW, 4, 26, 2, col::text, col::card);
-  } else {
-    n = min(wrapLines(tft, s, maxW, 2), 3);
-    drawWrapped(tft, s, cx, cy - n * 9, maxW, 2, 18, 3, col::text, col::card);
-  }
+  const NewsItem& item = ticker[tickerIdx % ticker.size()];
+  drawNewsCard(tft, TICKER, item.tag, item.text);
 }
 
 void drawCountdown(TFT_eSPI& tft, long rem) {

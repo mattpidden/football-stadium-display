@@ -12,7 +12,9 @@ namespace night {
 namespace {
 
 constexpr int BL_CHANNEL = 7;  // LEDC channel for the backlight
-constexpr uint8_t BL_FULL = 255, BL_DIM = 12;
+constexpr uint8_t DAY_LEVELS[DAY_LEVEL_COUNT] = {60, 120, 185, 255};  // 25-100%
+const char* const DAY_NAMES[DAY_LEVEL_COUNT] = {"25%", "50%", "75%", "100%"};
+constexpr uint8_t BL_DIM = 12, BL_LOW = 40;
 constexpr uint32_t WAKE_MS = 2 * 60 * 1000;
 constexpr uint8_t FAINT_LEVEL = 1;  // of 255
 
@@ -40,10 +42,19 @@ bool inHours() {
   return cur.from < cur.to ? (h >= cur.from && h < cur.to) : (h >= cur.from || h < cur.to);
 }
 
+uint8_t dayLevel() { return DAY_LEVELS[min<int>(cur.day, DAY_LEVEL_COUNT - 1)]; }
+
 void apply() {
   leds::setNight(asleep ? (cur.faint ? FAINT_LEVEL : 0) : -1);
-  uint8_t bl = BL_FULL;
-  if (asleep && !awake) bl = cur.screen == Screen::Off ? 0 : cur.screen == Screen::Dim ? BL_DIM : BL_FULL;
+  uint8_t bl = dayLevel();
+  if (asleep && !awake) {
+    switch (cur.screen) {
+      case Screen::Off: bl = 0; break;
+      case Screen::Dim: bl = BL_DIM; break;
+      case Screen::Low: bl = min(BL_LOW, bl); break;
+      case Screen::Normal: break;
+    }
+  }
   setBacklight(bl);
 }
 
@@ -57,7 +68,8 @@ Settings load() {
     s.from = constrain(p.getUChar("from", s.from), 0, 23);
     s.to = constrain(p.getUChar("to", s.to), 0, 23);
     s.faint = p.getBool("faint", s.faint);
-    s.screen = (Screen)constrain(p.getUChar("screen", (uint8_t)s.screen), 0, 2);
+    s.screen = (Screen)constrain(p.getUChar("screen", (uint8_t)s.screen), 0, 3);
+    s.day = constrain(p.getUChar("day", s.day), 0, DAY_LEVEL_COUNT - 1);
     p.end();
   }
   return s;
@@ -71,6 +83,7 @@ void save(const Settings& s) {
   p.putUChar("to", s.to);
   p.putBool("faint", s.faint);
   p.putUChar("screen", (uint8_t)s.screen);
+  p.putUChar("day", s.day);
   p.end();
   cur = s;
   checkedAt = 0;  // re-check the hours now
@@ -82,7 +95,7 @@ void begin() {
   ledcSetup(BL_CHANNEL, 5000, 8);
   ledcAttachPin(TFT_BL, BL_CHANNEL);
   shownBl = 0;
-  setBacklight(BL_FULL);
+  setBacklight(dayLevel());
 }
 
 void update(bool quiet) {
@@ -126,46 +139,50 @@ String hourLabel(int h) {
 
 void runSettings(TFT_eSPI& tft) {
   Settings s = load();
-  constexpr int LX = 20;
-  auto row = [](int r) { return (int16_t)(52 + r * 50); };
-  const Rect onB{260, row(0), 100, 40}, offB{370, row(0), 100, 40};
-  const Rect fromM{260, row(1), 50, 40}, fromP{420, row(1), 50, 40};
-  const Rect toM{260, row(2), 50, 40}, toP{420, row(2), 50, 40};
-  const Rect lOff{260, row(3), 100, 40}, lFaint{370, row(3), 100, 40};
-  const Rect sB[3] = {{206, row(4), 84, 40}, {296, row(4), 84, 40}, {386, row(4), 84, 40}};
-  const char* sNames[3] = {"Normal", "Dim", "Off"};
+  constexpr int LX = 16;
+  auto row = [](int r) { return (int16_t)(46 + r * 43); };
+  auto four = [&](int r, int i) { return Rect{(int16_t)(196 + i * 71), row(r), 65, 38}; };
+  auto two = [&](int r, int i) { return Rect{(int16_t)(258 + i * 110), row(r), 102, 38}; };
+  const Rect fromM{258, row(2), 48, 38}, fromP{424, row(2), 48, 38};
+  const Rect toM{258, row(3), 48, 38}, toP{424, row(3), 48, 38};
+  // Night screen buttons, darkest first.
+  const Screen nightOrder[4] = {Screen::Off, Screen::Dim, Screen::Low, Screen::Normal};
+  const char* nightNames[4] = {"Off", "Dim", "Low", "Day"};
 
   for (;;) {
     tft.fillScreen(col::bg);
-    drawHeader(tft, "Night mode", "Back");
-    auto label = [&](int r, const char* t) {
+    drawHeader(tft, "Screen & night", "Back");
+    auto label = [&](int r, const char* t, bool lit) {
       tft.setTextDatum(ML_DATUM);
-      tft.setTextColor(s.on || r == 0 ? col::text : col::muted, col::bg);
-      tft.drawString(t, LX, row(r) + 21, 4);
+      tft.setTextColor(lit ? col::text : col::muted, col::bg);
+      tft.drawString(t, LX, row(r) + 20, 4);
     };
-    label(0, "Night mode");
-    drawButton(tft, onB, "On", s.on ? col::accent : col::panelHi, col::text, 4);
-    drawButton(tft, offB, "Off", s.on ? col::panelHi : col::accent, col::text, 4);
-    label(1, "Starts");
-    label(2, "Ends");
-    for (int r = 1; r <= 2; r++) {
-      const Rect& m = r == 1 ? fromM : toM;
-      const Rect& p = r == 1 ? fromP : toP;
-      drawButton(tft, m, "-", col::panelHi, col::text, 4);
-      drawButton(tft, p, "+", col::panelHi, col::text, 4);
+    auto choice = [&](const Rect& r, const char* t, bool sel, bool lit) {
+      drawButton(tft, r, t, sel ? (lit ? col::accent : col::panelHi) : col::panel,
+                 lit ? col::text : col::muted, tft.textWidth(t, 4) <= r.w - 8 ? 4 : 2);
+    };
+    label(0, "Brightness", true);
+    for (int i = 0; i < DAY_LEVEL_COUNT; i++) choice(four(0, i), DAY_NAMES[i], s.day == i, true);
+
+    label(1, "Night mode", true);
+    choice(two(1, 0), "On", s.on, true);
+    choice(two(1, 1), "Off", !s.on, true);
+    label(2, "Starts", s.on);
+    label(3, "Ends", s.on);
+    for (int r = 2; r <= 3; r++) {
+      drawButton(tft, r == 2 ? fromM : toM, "-", col::panelHi, col::text, 4);
+      drawButton(tft, r == 2 ? fromP : toP, "+", col::panelHi, col::text, 4);
       tft.setTextDatum(MC_DATUM);
       tft.setTextColor(s.on ? col::text : col::muted, col::bg);
-      tft.drawString(hourLabel(r == 1 ? s.from : s.to), 365, row(r) + 21, 4);
+      tft.drawString(hourLabel(r == 2 ? s.from : s.to), 365, row(r) + 20, 4);
     }
-    label(3, "Stadium lights");
-    drawButton(tft, lOff, "Off", !s.faint ? col::accent : col::panelHi, col::text, 4);
-    drawButton(tft, lFaint, "Faint", s.faint ? col::accent : col::panelHi, col::text, 4);
-    label(4, "Screen");
-    for (int i = 0; i < 3; i++) {
-      drawButton(tft, sB[i], sNames[i], (int)s.screen == i ? col::accent : col::panelHi, col::text, 2);
-    }
-    drawCentered(tft, "Games still show as normal. Tap the screen to wake it.", 306, 2, col::muted,
-                 col::bg);
+    label(4, "Night lights", s.on);
+    choice(two(4, 0), "Off", !s.faint, s.on);
+    choice(two(4, 1), "Faint", s.faint, s.on);
+    label(5, "Night screen", s.on);
+    for (int i = 0; i < 4; i++) choice(four(5, i), nightNames[i], s.screen == nightOrder[i], s.on);
+    drawCentered(tft, "Games still show as normal at night. Tap to wake the screen.", 311, 2,
+                 col::muted, col::bg);
 
     TouchPoint p;
     while (!touchTapped(p)) delay(10);
@@ -173,17 +190,24 @@ void runSettings(TFT_eSPI& tft) {
       save(s);
       return;
     }
-    if (onB.contains(p.x, p.y)) s.on = true;
-    else if (offB.contains(p.x, p.y)) s.on = false;
+    for (int i = 0; i < DAY_LEVEL_COUNT; i++) {
+      if (four(0, i).contains(p.x, p.y)) {
+        s.day = i;
+        cur.day = i;  // try it right away
+        apply();
+      }
+    }
+    if (two(1, 0).contains(p.x, p.y)) s.on = true;
+    else if (two(1, 1).contains(p.x, p.y)) s.on = false;
     else if (fromM.contains(p.x, p.y)) s.from = (s.from + 23) % 24;
     else if (fromP.contains(p.x, p.y)) s.from = (s.from + 1) % 24;
     else if (toM.contains(p.x, p.y)) s.to = (s.to + 23) % 24;
     else if (toP.contains(p.x, p.y)) s.to = (s.to + 1) % 24;
-    else if (lOff.contains(p.x, p.y)) s.faint = false;
-    else if (lFaint.contains(p.x, p.y)) s.faint = true;
+    else if (two(4, 0).contains(p.x, p.y)) s.faint = false;
+    else if (two(4, 1).contains(p.x, p.y)) s.faint = true;
     else
-      for (int i = 0; i < 3; i++)
-        if (sB[i].contains(p.x, p.y)) s.screen = (Screen)i;
+      for (int i = 0; i < 4; i++)
+        if (four(5, i).contains(p.x, p.y)) s.screen = nightOrder[i];
   }
 }
 

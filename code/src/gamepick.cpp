@@ -4,6 +4,7 @@
 
 #include "dashboard.h"
 #include "espn.h"
+#include "net.h"
 #include "picks.h"
 #include "time_util.h"
 #include "touch.h"
@@ -167,6 +168,7 @@ void fetchDay(int nfl, int day) {
 
 // Makes sure both leagues are loaded for the 3-day block holding `day`.
 void ensureBlock(TFT_eSPI& tft, int day) {
+  NetForeground fg;
   if (gDay0 != dayKey(0)) {  // past midnight: day numbers have moved
     clearCache();
     gDay0 = dayKey(0);
@@ -282,6 +284,7 @@ void runAddGames(TFT_eSPI& tft) {
     if (failed && listArea.contains(p.x, p.y)) {
       showLoading(tft, "Reading the TV listings",
                   (nfl ? "NFL games, " : "College games, ") + dayLabel(day));
+      NetForeground fg;
       fetchDay(nfl, day);
       continue;
     }

@@ -4,6 +4,7 @@
 #include "ota.h"
 #include "demo.h"
 #include "espn.h"
+#include "net.h"
 #include "leds.h"
 #include "night.h"
 #include "fx.h"
@@ -11,6 +12,7 @@
 #include "picks.h"
 #include "live.h"
 #include "logos.h"
+#include "offseason.h"
 #include "pregame.h"
 #include "time_util.h"
 #include "touch.h"
@@ -48,6 +50,9 @@ uint32_t lastTick = 0;
 // Tapping the game-day screen shows the dashboard for a couple of minutes.
 bool pregameSnoozed = false;
 uint32_t pregameSnoozedAt = 0;
+// Same for the off-season screen.
+bool offSnoozed = false;
+uint32_t offSnoozedAt = 0;
 
 // What's currently drawn in the dynamic parts, so we only redraw changes.
 struct MainMemo {
@@ -222,6 +227,10 @@ void drawMainCard(TFT_eSPI& tft) {
     tft.drawString(fitText(tft, name, m.w - 20, 4), cx, ly + BIG + 24, 4);
     tft.setTextColor(col::muted, col::card);
     tft.drawString(fitText(tft, d.message, m.w - 20, 4), cx, ly + BIG + 64, 4);
+    if (offSnoozed && pinned < 0) {
+      tft.setTextColor(col::gold, col::card);
+      tft.drawString("Tap here to go back to the OFF-SEASON", cx, m.y + 288, 2);
+    }
     return;
   }
 
@@ -257,10 +266,12 @@ void drawMainCard(TFT_eSPI& tft) {
   tft.drawString(fitText(tft, formatKickoff(g.start, g.timeValid), m.w - 20, 4), cx, m.y + 258, 4);
   String where = g.tv;
   if (g.venue.length()) where += (where.length() ? "  -  " : "") + g.venue;
-  if (pregameSnoozed && pinned < 0) {
-    // Peeking at the countdowns during the game-day window: say how to get back.
+  if ((pregameSnoozed || offSnoozed) && pinned < 0) {
+    // Peeking at the countdowns from the game-day / off-season screen: say how to get back.
     tft.setTextColor(col::gold, col::card);
-    tft.drawString("Tap here to go back to GAME DAY", cx, m.y + 288, 2);
+    tft.drawString(pregameSnoozed ? "Tap here to go back to GAME DAY"
+                                  : "Tap here to go back to the OFF-SEASON",
+                   cx, m.y + 288, 2);
   } else {
     tft.setTextColor(col::muted, col::card);
     tft.drawString(fitText(tft, where, m.w - 20, 2), cx, m.y + 288, 2);
@@ -407,7 +418,10 @@ void scheduleNext(int i, bool ok) {
   const Game& g = data[i].game;
   uint32_t wait;
   if (!ok) wait = data[i].loaded ? 60 * 1000 : 20 * 1000;  // nothing on screen yet: retry sooner
-  else if (g.valid && g.state == "in") wait = 60 * 1000;  // live view polls its own game
+  else if (g.valid && g.state == "in")
+    // The live view polls this game itself (and asks for a refresh when it
+    // ends), so this only needs to notice a game starting or another one.
+    wait = live::following(g.eventId) ? 10 * 60 * 1000 : 60 * 1000;
   else if (g.valid && g.state == "pre" && timeIsSet() && secsUntil(g) < 15 * 60) wait = 60 * 1000;
   else if (g.valid && g.state == "post") wait = 5 * 60 * 1000;
   else wait = 15 * 60 * 1000;
@@ -450,6 +464,7 @@ bool refreshPick(int i) {
     }
     long rem = (long)(g.start - time(nullptr));
     if (g.state == "pre" && rem > 15 * 60) wait = 15 * 60 * 1000;
+    if (g.state == "in" && live::following(g.eventId)) wait = 10 * 60 * 1000;  // live view has it
   }
   e.nextFetchMs = millis() + wait;
   return ok;
@@ -544,6 +559,23 @@ int pregameFav() {
   return -1;
 }
 
+// The off-season: every favourite is loaded and none plays for weeks, and no
+// picked games. Fills `teams` with the team favourites to show.
+static bool offseasonTeams(std::vector<int>& teams) {
+  teams.clear();
+  if (!gFavs || !timeIsSet() || !picks::all().empty()) return false;
+  time_t now = time(nullptr);
+  for (int i = 0; i < gFavs->count; i++) {
+    const FavData& d = data[i];
+    if (!d.loaded) return false;
+    const Game& g = d.game;
+    if (g.valid && (g.state == "in" || (g.state == "pre" && g.start - now < offseason::GAP_SECS)))
+      return false;  // a game coming up: the dashboard's countdowns are the thing
+    if (isTeam(gFavs->items[i])) teams.push_back(i);
+  }
+  return !teams.empty();
+}
+
 // Goes straight to the right screen, without flashing the dashboard first:
 // a live game -> the live view (its loading screen, then the game), kickoff
 // soon -> the game-day screen (drawn on the next loop pass).
@@ -552,11 +584,13 @@ static void showRightScreen(TFT_eSPI& tft) {
     live::begin(*gFavs, *lg);
     live::redraw(tft);
   } else if (pregameSnoozed || pregameFav() < 0) {
-    drawAll(tft);
+    std::vector<int> off;
+    if (offSnoozed || !offseasonTeams(off)) drawAll(tft);  // else the loop draws the off-season
   }
 }
 
 void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
+  NetForeground fg;  // loading screens: worth a retry
   gFavs = &favs;
   pinned = -1;
   live::stop();
@@ -573,11 +607,12 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   for (int i = (int)picks::all().size() - 1; i >= 0; i--) refreshPick(i);  // may drop finished ones
   pickSig = picksSignature();
   shownFavs = favs;
-  ota::markGood();  // schedules loaded: a freshly installed update works
+  ota::appReady();  // a freshly installed update is confirmed once its downloads work too
   showRightScreen(tft);
 }
 
 void dashboardReload(TFT_eSPI& tft, const Favs& favs) {
+  NetForeground fg;
   gFavs = &favs;
   pinned = -1;
   pregame::stop();
@@ -621,9 +656,16 @@ bool dashboardQuiet() {
   return gFavs && !live::active() && !liveGame() && pregameFav() < 0 && !pickSoon();
 }
 
+void dashboardRefreshAll() {
+  if (!gFavs) return;
+  for (int i = 0; i < gFavs->count; i++) data[i].nextFetchMs = millis();
+  for (auto& e : picks::all()) e.nextFetchMs = millis();
+}
+
 void dashboardResume(TFT_eSPI& tft) {
   applyRemovals();  // e.g. the live game was removed from My games in Settings
   pregame::stop();  // the game-day screen redraws itself on the next pass
+  offseason::stop();  // so does the off-season one
   if (live::active()) live::redraw(tft);
   else if (pregameSnoozed || pregameFav() < 0) drawAll(tft);
 }
@@ -674,6 +716,7 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
     if (r == live::Result::OpenSettings) return DashAction::OpenSettings;
     if (r == live::Result::Ended) {
       for (int i = 0; i < gFavs->count; i++) data[i].nextFetchMs = millis();  // pick up next games
+      for (auto& e : picks::all()) e.nextFetchMs = millis();  // and drop a finished pick
       drawAll(tft);
     }
     return DashAction::None;
@@ -696,6 +739,29 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   }
   if (pregame::active()) {
     pregame::stop();
+    drawAll(tft);
+    return DashAction::None;
+  }
+
+  // Weeks without a game: the off-season screen takes over.
+  if (offSnoozed && millis() - offSnoozedAt >= PIN_MS) offSnoozed = false;
+  static std::vector<int> off;
+  if (!offSnoozed && offseasonTeams(off)) {
+    if (!offseason::active()) offseason::begin(tft, *gFavs, data, off);
+    else if (changed) offseason::begin(tft, *gFavs, data, off);  // keeps its news if same teams
+    offseason::Tap t = offseason::tick(tft);
+    if (t != offseason::Tap::None && night::wakeTap()) t = offseason::Tap::None;  // just wakes it
+    if (t == offseason::Tap::Settings) return DashAction::OpenSettings;
+    if (t == offseason::Tap::Other) {  // peek at the dashboard
+      offSnoozed = true;
+      offSnoozedAt = millis();
+      offseason::stop();
+      drawAll(tft);
+    }
+    return DashAction::None;
+  }
+  if (offseason::active()) {
+    offseason::stop();
     drawAll(tft);
     return DashAction::None;
   }
@@ -727,6 +793,10 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
     }
     if (pregameSnoozed && mainRect().contains(p.x, p.y)) {
       pregameSnoozed = false;  // the game-day screen comes back on the next pass
+      return DashAction::None;
+    }
+    if (offSnoozed && mainRect().contains(p.x, p.y)) {
+      offSnoozed = false;  // so does the off-season one
       return DashAction::None;
     }
   }

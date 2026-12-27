@@ -1,5 +1,9 @@
 #include "net.h"
 
+#include "watchdog.h"
+#include "busy.h"
+#include "ota.h"
+
 #include <HTTPClient.h>
 #include <StreamUtils.h>
 #include <WiFi.h>
@@ -9,22 +13,34 @@
 // sports data; nothing secret is sent.
 
 namespace {
+int gForeground = 0;  // > 0 while a loading screen is up
+
+// Short timeouts: a download blocks the screen and LEDs' owner (the main
+// loop), so a stalled connection must give up quickly. (The library's own
+// defaults are 30 s per read and 120 s for the TLS handshake.)
+void configure(WiFiClientSecure& client, HTTPClient& http) {
+  client.setInsecure();
+  client.setHandshakeTimeout(8);  // seconds
+  http.setConnectTimeout(5000);
+  http.setTimeout(8000);          // per read
+}
+
 // One attempt. Returns false with `retry` set for connection-level failures
 // (timeouts, refused, TLS), which are worth one more go.
 bool fetchOnce(const String& url, JsonDocument& doc, const JsonDocument& filter, bool& retry) {
   retry = false;
   if (WiFi.status() != WL_CONNECTED) return false;
   WiFiClientSecure client;
-  client.setInsecure();
   HTTPClient http;
+  configure(client, http);
   http.useHTTP10(true);  // no chunked encoding, so we can stream-parse
-  http.setTimeout(15000);
   if (!http.begin(client, url)) return false;
 
+  watchdog::feed();  // a slow download is still allowed its full timeouts
   uint32_t t0 = millis();
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
-    Serial.printf("[net] %s -> HTTP %d\n", url.c_str(), code);
+    Serial.printf("[net] %s -> HTTP %d after %lu ms\n", url.c_str(), code, millis() - t0);
     http.end();
     retry = code < 0;
     return false;
@@ -39,27 +55,41 @@ bool fetchOnce(const String& url, JsonDocument& doc, const JsonDocument& filter,
   Serial.printf("[net] %s -> %s, kept %u B, %lu ms, heap %u\n", url.c_str(),
                 err.c_str(), (unsigned)measureJson(doc), millis() - t0,
                 ESP.getFreeHeap());
+  if (!err) ota::networkOk();  // a new version's downloads work
   return !err;
 }
 }  // namespace
 
+NetForeground::NetForeground() { gForeground++; }
+NetForeground::~NetForeground() { gForeground--; }
+
+// Spinner for slow background downloads (a loading screen is up otherwise).
+struct BusyScope {
+  bool on;
+  BusyScope() : on(gForeground == 0) { if (on) busy::start(); }
+  ~BusyScope() { if (on) busy::end(); }
+};
+
 bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter) {
+  BusyScope spinner;
   bool retry;
   if (fetchOnce(url, doc, filter, retry)) return true;
-  if (!retry) return false;
+  // In the background the next scheduled fetch is the retry: trying again
+  // now would only freeze the screen for longer.
+  if (!retry || gForeground == 0) return false;
   delay(500);
   doc.clear();
   return fetchOnce(url, doc, filter, retry);
 }
 
 uint8_t* fetchBytes(const String& url, size_t& len, size_t maxLen, int& httpCode) {
+  BusyScope spinner;
   httpCode = -1;
   if (WiFi.status() != WL_CONNECTED) return nullptr;
   WiFiClientSecure client;
-  client.setInsecure();
   HTTPClient http;
+  configure(client, http);
   http.useHTTP10(true);
-  http.setTimeout(10000);
   if (!http.begin(client, url)) return nullptr;
 
   httpCode = http.GET();

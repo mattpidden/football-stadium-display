@@ -242,6 +242,26 @@ void render(const State& s, uint32_t t, bool isBase) {
       for (int i = 0; i < N; i++) scene[i] = (i * 12 / N) < banks ? a : CRGB::Black;
       break;
     }
+    case Fx::Calendar: {
+      // Days to go, one LED each (a whole stand = 180 days). Today's LED, the
+      // next to go out, breathes. More than 180: all lit, a slow glint runs.
+      int days = s.period, lit = min<int>(days, N);
+      CRGB dim = rgb(s.a);
+      dim.nscale8(70);
+      for (int i = 0; i < N; i++) scene[i] = i < lit ? dim : CRGB::Black;
+      if (lit > 0) {
+        uint8_t br = 70 + (uint8_t)(185 * (0.5f + 0.5f * sinf(t / 600.0f)));
+        CRGB today = rgb(s.a);
+        today.nscale8(br);
+        if (days > N) {
+          int g = (t / 60) % (N + 40);  // glint, with a pause between runs
+          if (g < N) scene[g] = today;
+        } else {
+          scene[lit - 1] = today;
+        }
+      }
+      break;
+    }
     case Fx::Fingers: {
       int lit = min<int>(4, t / max<uint16_t>(s.period, 1) + 1);
       CRGB dim = b;
@@ -478,7 +498,7 @@ void task(void*) {
     }
 
     render(s, now - s.start, isBase);
-    if (isBase && s.fx == Fx::Off) {
+    if (isBase && (s.fx == Fx::Off || (s.fx == Fx::Calendar && nightLevel >= 0))) {
       // No game: a faint white glow, like the field. (Off as an effect, e.g.
       // a dark build-up in an animation, still goes fully dark.)
       uint8_t l = nightLevel >= 0 ? nightLevel : STAND_IDLE_LEVEL;

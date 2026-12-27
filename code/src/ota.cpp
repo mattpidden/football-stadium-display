@@ -1,5 +1,6 @@
 #include "ota.h"
 
+#include "watchdog.h"
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <StreamUtils.h>
@@ -26,9 +27,11 @@ namespace {
 const char* const REPO = "mattpidden/football-stadium-display";
 const char* const ASSET = "firmware.bin";
 const char* const AGENT = "stadium-display";  // GitHub's API wants a User-Agent
-constexpr uint32_t CONFIRM_AFTER_US = 2 * 60 * 1000000ULL;  // 2 min running = good
-
-esp_timer_handle_t confirmTimer = nullptr;
+// Confirming a new version (see appReady).
+bool trial = false;  // running a new version that isn't confirmed yet
+bool ready = false, espnOk = false, githubOk = false;
+uint32_t nextGithubTry = 0;
+constexpr uint32_t GITHUB_RETRY_MS = 10 * 60000;
 // Update timing: check GitHub once a day (any time: a check is invisible),
 // then install at the first quiet moment overnight. If the nights aren't
 // quiet (e.g. outside the US, where games are on at night), install at the
@@ -54,6 +57,7 @@ bool pendingVerify() {
 void secureClient(WiFiClientSecure& c) {
   c.setCACert(OTA_ROOT_CAS);  // GitHub only, certificate checked
   c.setTimeout(20);
+  c.setHandshakeTimeout(15);  // seconds (the default is 120)
 }
 
 void githubHeaders(HTTPClient& http, const char* accept) {
@@ -81,19 +85,26 @@ int version() { return FW_VERSION; }
 void bootCheck() {
   const esp_partition_t* p = esp_ota_get_running_partition();
   Serial.printf("[ota] version %d, running from %s\n", FW_VERSION, p ? p->label : "?");
-  if (!pendingVerify()) return;
-  Serial.println("[ota] new version: confirming it once it's been running for 2 min");
-  esp_timer_create_args_t args = {};
-  args.callback = [](void*) { markGood(); };
-  args.name = "ota-confirm";
-  if (esp_timer_create(&args, &confirmTimer) == ESP_OK)
-    esp_timer_start_once(confirmTimer, CONFIRM_AFTER_US);
+  trial = pendingVerify();
+  if (trial) Serial.println("[ota] new version on trial: confirming once ESPN and GitHub both work");
 }
 
-void markGood() {
-  if (!pendingVerify()) return;
+static void confirmIfProven() {
+  if (!trial || !ready || !espnOk || !githubOk) return;
   if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
     Serial.printf("[ota] version %d confirmed\n", FW_VERSION);
+  trial = false;
+}
+
+void networkOk() {
+  if (!trial || espnOk) return;
+  espnOk = true;
+  confirmIfProven();
+}
+
+void appReady() {
+  ready = true;
+  confirmIfProven();
 }
 
 Release latest() {
@@ -150,6 +161,7 @@ Release latest() {
     String dig = a["digest"] | "";
     if (dig.startsWith("sha256:")) r.sha256 = dig.substring(7);
   }
+  githubOk = true;  // GitHub answered with a release: updates still work
   if (r.version <= 0) r.error = "Release tag \"" + r.tag + "\" isn't v<number>";
   else if (r.assetUrl.isEmpty()) r.error = r.tag + " has no " + ASSET;
   else r.ok = true;
@@ -226,6 +238,7 @@ bool install(TFT_eSPI& tft, const Release& r, String& error) {
   uint32_t lastData = millis(), lastDraw = 0;
   bool failed = false;
   while (total == 0 || got < total) {
+    watchdog::feed();  // a download takes a minute or two
     int avail = s->available();
     if (avail <= 0) {
       if (!s->connected() && avail <= 0) break;
@@ -291,6 +304,11 @@ bool install(TFT_eSPI& tft, const Release& r, String& error) {
 bool tick(TFT_eSPI& tft, bool quiet) {
   if (WiFi.status() != WL_CONNECTED) return false;
   uint32_t ms = millis();
+  if (trial && ready && !githubOk && (int32_t)(ms - nextGithubTry) >= 0) {
+    nextGithubTry = ms + GITHUB_RETRY_MS;  // until GitHub answers
+    latest();
+    confirmIfProven();
+  }
   if ((int32_t)(ms - nextCheckAt) >= 0) {
     Release r = latest();
     nextCheckAt = ms + (r.ok ? CHECK_EVERY_MS : RETRY_CHECK_MS);

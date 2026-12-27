@@ -121,12 +121,15 @@ void parseEvent(JsonVariantConst ev, Game& g) {
 }
 
 // From a team's schedule (this season part, ~45 KB, filtered): the game being
-// played, else the next one, else the most recent result. False if none.
-bool fetchSchedule(const char* league, const String& teamId, Game& out) {
+// played, else the next one, else the most recent result. False if none;
+// `reached` says whether ESPN answered at all.
+bool fetchSchedule(const char* league, const String& teamId, Game& out, bool& reached) {
+  reached = false;
   JsonDocument filter;
   eventFilter(filter["events"][0].to<JsonObject>());
   JsonDocument doc;
   if (!fetchJson(String(SITE) + league + "/teams/" + teamId + "/schedule", doc, filter)) return false;
+  reached = true;
   JsonArrayConst evs = doc["events"];
   int live = -1, next = -1, last = -1;
   for (size_t i = 0; i < evs.size(); i++) {
@@ -160,7 +163,9 @@ bool fetchTeam(const Fav& fav, FavData& out) {
   if (ev.isNull()) {
     // ESPN leaves nextEvent empty while the team's game is being played (and
     // sometimes otherwise), so look in the team's schedule instead.
-    if (!fetchSchedule(league, fav.id, out.game)) {
+    bool reached;
+    if (!fetchSchedule(league, fav.id, out.game, reached)) {
+      if (!reached) return false;  // couldn't ask: keep what we had, retry soon
       out.game = Game();
       out.message = "No upcoming games";
     }
@@ -279,7 +284,8 @@ String lowerStatus(String s) {
 // Recent headlines about one team, from its news feed. The feed mixes in
 // league-wide pieces that tag dozens of teams, so keep only stories tagged
 // with a few teams including this one, or that name it in the headline.
-void teamNews(const String& league, const Side& side, std::vector<NewsItem>& out) {
+bool teamNews(const String& league, const Side& side, std::vector<NewsItem>& out, int maxKeep = 3,
+              int maxDays = 7) {
   JsonDocument filter;
   JsonObject a = filter["articles"][0].to<JsonObject>();
   a["headline"] = true;
@@ -288,17 +294,18 @@ void teamNews(const String& league, const Side& side, std::vector<NewsItem>& out
   a["categories"][0]["type"] = true;
   a["categories"][0]["teamId"] = true;
   JsonDocument doc;
-  if (!fetchJson(String(SITE) + league + "/news?team=" + side.id + "&limit=15", doc, filter)) return;
+  if (!fetchJson(String(SITE) + league + "/news?team=" + side.id + "&limit=15", doc, filter))
+    return false;
   int kept = 0;
   time_t now = time(nullptr);
   for (JsonVariantConst art : doc["articles"].as<JsonArrayConst>()) {
-    if (kept >= 3) break;
+    if (kept >= maxKeep) break;
     String type = art["type"] | "";
     if (type == "Media" || type == "Video") continue;
     String head = art["headline"] | "";
     if (head.isEmpty()) continue;
     time_t pub = parseIsoUtc(art["published"] | "");
-    if (timeIsSet() && pub && now - pub > 7 * 86400) continue;  // last week only
+    if (timeIsSet() && pub && now - pub > maxDays * 86400L) continue;  // recent only
     int teams = 0;
     bool tagged = false;
     for (JsonVariantConst c : art["categories"].as<JsonArrayConst>()) {
@@ -314,9 +321,14 @@ void teamNews(const String& league, const Side& side, std::vector<NewsItem>& out
     out.push_back({side.abbr + " NEWS", head});
     kept++;
   }
+  return true;
 }
 
 }  // namespace
+
+bool fetchTeamNews(const String& league, const Side& team, std::vector<NewsItem>& out) {
+  return teamNews(league, team, out, 4, 21);  // the off-season is slow: 3 weeks back
+}
 
 bool fetchGameNews(const Game& g, std::vector<NewsItem>& out) {
   out.clear();
