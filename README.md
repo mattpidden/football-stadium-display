@@ -44,8 +44,10 @@ Photos from 17 to 24 December 2026, in order.
 | **7.** Painted end zone, goalpost and stand spacers | **8.** Yard lines sprayed onto the turf through the stencil |
 | ![The display running with the field lit](docs/images/build/09-first-lights.jpg) | ![Aluminium stands around the field](docs/images/build/10-aluminium-stands.jpg) |
 | **9.** Screen and field lights running together | **10.** Aluminium stands fitted around the field |
-| ![Aluminium side panels on and the lid in its protective film](docs/images/build/11-side-panels-and-lid.jpg) | |
-| **11.** Aluminium side panels on, and the lid still in its protective film | |
+| ![Aluminium side panels on and the lid in its protective film](docs/images/build/11-side-panels-and-lid.jpg) | ![The finished display with the stands lit in both teams' colours](docs/images/build/finished-live-game.jpg) |
+| **11.** Aluminium side panels on, and the lid still in its protective film | **12.** Finished: the film off, the aluminium top on, and a live game lighting up the stands |
+| ![The finished display lit white and counting down to kickoff](docs/images/build/finished-game-day.jpg) | |
+| **13.** Game day: counting down to kickoff with the stadium lights on | |
 
 ## The engineering behind it
 
