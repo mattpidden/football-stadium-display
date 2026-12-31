@@ -32,6 +32,19 @@ A drive and a touchdown, played from the built-in animation previews (contains f
 
 [Watch it in higher quality](docs/images/build/touchdown-animation.mp4)
 
+### Out in the real world
+
+On a desk during a live game, 31 December 2026.
+
+| | |
+| --- | --- |
+| ![The display on a wooden desk during a live game, seen from above](docs/images/build/on-the-desk.jpg) | ![The display on a desk by a window high above a city](docs/images/build/city-view.jpg) |
+| 3rd and 1, with the ball and the first-down line marked on the field | At home on an office desk |
+
+[![A slow move around the display on the desk](docs/images/build/on-the-desk.gif)](docs/images/build/on-the-desk.mp4)
+
+[Watch it in higher quality](docs/images/build/on-the-desk.mp4)
+
 ### How it came together
 
 Photos from 17 to 24 December 2026, in order.
@@ -68,14 +81,14 @@ The interesting problems were where these meet:
 
 - **Lights that match the paint.** The LEDs are evenly spaced, but the yard lines are painted by hand. An on-screen calibration tool maps each 10-yard line to its nearest LED, so the first-down marker lands in the right place.
 - **Big data on a small chip.** The ESP32 has very little memory, so the game data is filtered as it arrives and only the fields the display needs are kept.
-- **Updates that can't spoil a game.** The display updates itself overnight, and only when no favourite is playing or about to kick off.
+- **Updates that can't spoil a game.** The display updates itself overnight, and only when no game of yours is on or about to kick off.
 
 ## Features
 
-- **Home screen:** countdowns for up to 4 favourites: teams, the College Football Playoff or the NFL playoffs.
-- **Picked games:** choose up to 6 individual NFL or college games from the schedule (today and the next 6 days) and they show live like a favourite's game. If one clashes with another game, the display asks which to show. Each one is removed by itself once it's over.
-- **Game day:** for the 3 hours before a favourite's kickoff, a countdown with marquee lights and a ticker of the preview, the betting line, ESPN's win predictor, recent form, injury reports and team news headlines.
-- **Live game mode:** takes over when a favourite is playing.
+- **Home screen:** the next 4 games in kickoff order, with a big countdown to the first. Your favourites (up to 4: teams, the College Football Playoff or the NFL playoffs) and any games you've picked share one list, so whatever is soonest is what you see. A favourite with nothing coming up isn't shown until its next game is scheduled.
+- **Picked games:** tap **Add game** on the home screen for every NFL and college game over the next 3 days, tick up to 6, and tap Done. They count down and show live like a favourite's game. Untick one to remove it. If one clashes with another game, the display asks which to show. Each one is removed by itself once it's over.
+- **Game day:** for the last 30 minutes before the next kickoff, a countdown with marquee lights and a ticker of the preview, the betting line, ESPN's win predictor, recent form, injury reports and team news headlines.
+- **Live game mode:** takes over when a favourite or a picked game is on.
   - Shows the score, the clock, down and distance, and timeouts.
   - Explains stoppages in big text, e.g. "TIMEOUT IOWA".
   - Runs animations for touchdowns, field goals, interceptions, sacks and wins.
@@ -192,7 +205,7 @@ Then go to **Settings → Developer settings → Field LEDs** and line the LEDs 
 | Setting | What it does |
 | --- | --- |
 | Change teams | Your favourite teams |
-| My games | Picked games: add from the schedule, or remove one, even while it's on |
+| Add game | Tick or untick individual games over the next 3 days, even while one is on |
 | Wi-Fi network | Which network the display connects to |
 | Time zone | Used for kickoff times and countdowns |
 | TV delay | Holds the display back to match your TV |
@@ -226,6 +239,7 @@ GitHub Actions (`.github/workflows/release.yml`) builds the firmware and publish
 | --- | --- |
 | `code/tools/screen.py` | Takes screenshots from the display over USB serial, and can tap the screen and open preview scenes |
 | `code/tools/make_gfx_font.py` | Makes the fonts in `code/src/fonts/` |
+| [`code/simulator/`](code/simulator/README.md) | Runs the display in a window on a Mac, with clicks as touches: no board needed |
 | `pio run -e ledtest -t upload` | A separate test firmware that cycles both LED strips through colours |
 
 ## Credits
