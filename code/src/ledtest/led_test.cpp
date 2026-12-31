@@ -7,7 +7,7 @@
 
 #define FIELD_PIN 32
 #define STAND_PIN 25
-#define FIELD_LEDS 180   // cut to ~140; driving extra pixels is harmless
+#define FIELD_LEDS 216   // the light board; driving extra pixels on a strip is harmless
 #define STAND_LEDS 180
 #define BRIGHTNESS 40    // of 255: keeps current draw low while testing
 

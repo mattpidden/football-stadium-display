@@ -48,7 +48,7 @@ void done();
 // The field strip starts at the top-right corner and runs clockwise, so its
 // four sides come in this order. A corner LED can belong to two sides.
 enum Side : uint8_t { RIGHT, BOTTOM, LEFT, TOP, SIDES };
-constexpr int FIELD_MAX = 180;  // the strip as bought; it's been cut shorter
+constexpr int FIELD_MAX = 216;  // the light board; a shorter strip works too
 struct FieldMap {
   int16_t first[SIDES], last[SIDES];  // LED numbers, inclusive
 };
