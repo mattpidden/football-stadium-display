@@ -6,6 +6,10 @@ A desk-sized American football stadium that follows your teams. A 4" touchscreen
 
 It covers NFL and college football, using ESPN's public scoreboard data.
 
+**Watch the showcase video** (34 seconds, with sound; contains flashing lights):
+
+[![Play the showcase video](docs/video/showcase-poster.jpg)](docs/video/showcase.mp4)
+
 **[Build your own: read the assembly guide](docs/assembly-guide.md)**
 
 | | |
