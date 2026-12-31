@@ -406,7 +406,7 @@ void runPreviewScene(TFT_eSPI& tft, int scene) {
     case 18: {
       LiveData t = mockTexans();
       ensureLogos(t);
-      gameDay(tft, t, t.home.color, 2 * 3600 + 47 * 60 + 3);
+      gameDay(tft, t, t.home.color, 27 * 60 + 3);
       return;
     }
     case 19: {

@@ -25,6 +25,8 @@ struct Entry {
   bool loaded = false;
   uint32_t nextFetchMs = 0;
 
+  // The game to show: ESPN's latest, or just what was saved.
+  Game view() const;
   String matchup() const { return away + (loaded && game.neutral ? " vs " : " @ ") + home; }
 };
 

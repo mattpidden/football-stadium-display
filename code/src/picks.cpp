@@ -25,6 +25,19 @@ std::vector<String> gRemoved;
 
 }  // namespace
 
+Game Entry::view() const {
+  if (loaded) return game;
+  Game g;
+  g.valid = true;
+  g.eventId = eventId;
+  g.league = league;
+  g.start = start;
+  g.state = "pre";
+  g.away.abbr = g.away.name = away;
+  g.home.abbr = g.home.name = home;
+  return g;
+}
+
 std::vector<Entry>& all() { return gList; }
 
 void load() {

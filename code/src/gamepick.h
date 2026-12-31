@@ -4,10 +4,10 @@
 // Picking individual games to show (see picks.h).
 namespace gamepick {
 
-// "My games": the picked games with Remove buttons, and "+ Add games", which
-// opens the day's schedule (College / NFL, today and the next 6 days).
-// Adding a game that overlaps a favourite's or another picked game asks
+// "Add a game": every NFL and college game for today and the next 2 days.
+// Tapping one picks it, tapping it again unpicks it, and Done goes back.
+// Picking a game that overlaps a favourite's or another picked game asks
 // which should be shown when both are on.
-void runMyGames(TFT_eSPI& tft);
+void run(TFT_eSPI& tft);
 
 }  // namespace gamepick

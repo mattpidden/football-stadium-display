@@ -27,6 +27,7 @@ bool fetchConferenceTeams(int confId, std::vector<TeamEntry>& out);  // ~300 KB 
 struct Side {
   String id, abbr, name, logo, score;
   int rank = 0;  // college poll rank, 0 = unranked
+  uint16_t color = 0;  // RGB565, 0 = not known (only some of ESPN's lists have it)
 };
 
 struct Game {

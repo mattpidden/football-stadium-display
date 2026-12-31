@@ -9,11 +9,24 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#include <atomic>
+
 // Note: certificates aren't verified (setInsecure). Fine for read-only public
 // sports data; nothing secret is sent.
 
 namespace {
-int gForeground = 0;  // > 0 while a loading screen is up
+std::atomic<int> gForeground{0};  // > 0 while a loading screen is up
+
+// One download at a time: each needs ~45 KB for its secure connection. The
+// Add game screen loads days in its own task, so two could otherwise overlap.
+struct OneAtATime {
+  OneAtATime() { xSemaphoreTake(lock(), portMAX_DELAY); }
+  ~OneAtATime() { xSemaphoreGive(lock()); }
+  static SemaphoreHandle_t lock() {
+    static SemaphoreHandle_t l = xSemaphoreCreateMutex();
+    return l;
+  }
+};
 
 // Short timeouts: a download blocks the screen and LEDs' owner (the main
 // loop), so a stalled connection must give up quickly. (The library's own
@@ -29,6 +42,7 @@ void configure(WiFiClientSecure& client, HTTPClient& http) {
 // (timeouts, refused, TLS), which are worth one more go.
 bool fetchOnce(const String& url, JsonDocument& doc, const JsonDocument& filter, bool& retry) {
   retry = false;
+  OneAtATime turn;
   if (WiFi.status() != WL_CONNECTED) return false;
   WiFiClientSecure client;
   HTTPClient http;
@@ -85,6 +99,7 @@ bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter)
 uint8_t* fetchBytes(const String& url, size_t& len, size_t maxLen, int& httpCode) {
   BusyScope spinner;
   httpCode = -1;
+  OneAtATime turn;
   if (WiFi.status() != WL_CONNECTED) return nullptr;
   WiFiClientSecure client;
   HTTPClient http;

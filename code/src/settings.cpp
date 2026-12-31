@@ -214,7 +214,7 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
                                       : String("Wi-Fi not connected"),
                    SCREEN_W - 12, 23, 2);
     drawButton(tft, bTeams, "Change teams", col::accent, col::text, 4);
-    String games = "My games";
+    String games = "Add game";
     if (!picks::all().empty()) games += " (" + String(picks::all().size()) + ")";
     drawButton(tft, bGames, games.c_str(), col::accent, col::text, 4);
     drawButton(tft, bWifi, "Wi-Fi network", col::panelHi, col::text, 4);
@@ -229,7 +229,10 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     TouchPoint p = waitTap();
     if (BACK_TAP.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
     if (bTeams.contains(p.x, p.y)) runFavouritePicker(tft, favs, true);
-    else if (bGames.contains(p.x, p.y)) gamepick::runMyGames(tft);
+    else if (bGames.contains(p.x, p.y)) {
+      gamepick::run(tft);
+      return logosCleared || !sameFavs(before, favs);  // Done goes to the home page
+    }
     else if (bTz.contains(p.x, p.y)) runTimezonePicker(tft, true);
     else if (bWifi.contains(p.x, p.y)) wifiui::runPicker(tft, true);
     else if (bDelay.contains(p.x, p.y)) runDelayPicker(tft);

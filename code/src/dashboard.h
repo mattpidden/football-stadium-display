@@ -18,8 +18,8 @@ void dashboardReload(TFT_eSPI& tft, const Favs& favs);
 void dashboardResume(TFT_eSPI& tft);
 // Back online after Wi-Fi was down: fetch everything again (one per pass).
 void dashboardRefreshAll();
-// No favourite playing, and none kicking off within the game-day window
-// (3 hours): a good time for an update.
+// No favourite's or picked game on, and none kicking off in the next
+// 3 hours: a good time for an update.
 bool dashboardQuiet();
 // Call from loop(): ticks countdowns, refreshes data, handles taps.
 DashAction dashboardLoop(TFT_eSPI& tft);

@@ -9,12 +9,13 @@
 #include "time_util.h"
 #include "touch.h"
 #include "ui.h"
+#include "watchdog.h"
 
 namespace gamepick {
 namespace {
 
 constexpr long GAME_SECS = 3 * 3600 + 30 * 60;  // a game is on for about 3.5 hours
-constexpr int DAYS_AHEAD = 6;
+constexpr int DAYS = 3;  // today and the next two
 
 TouchPoint waitTap() {
   TouchPoint p;
@@ -68,7 +69,7 @@ bool choosePriority(TFT_eSPI& tft, const Game& g, bool& above, int& at) {
   at = list.size();
   for (const FavGame& f : dashboardFavGames()) {
     if (f.game.state == "post" || !overlaps(f.game, g)) continue;
-    String body = matchup(g) + " overlaps " + f.name + "'s game (" + matchup(f.game) + ", " +
+    String body = matchup(g) + " overlaps the " + f.name + " game (" + matchup(f.game) + ", " +
                   formatKickoff(f.game.start, f.game.timeValid) + ").";
     int c = askWhich(tft, body, f.name, matchup(g));
     if (c < 0) return false;
@@ -102,14 +103,13 @@ String dayKey(int off) {
   return buf;
 }
 
-String dayLabel(int off) {
+String dayLabel(int off) {  // "Today", "Fri"
   if (off == 0) return "Today";
-  if (off == 1) return "Tomorrow";
   time_t t = time(nullptr) + off * 86400L;
   struct tm k;
   localtime_r(&t, &k);
   char buf[16];
-  strftime(buf, sizeof buf, "%a %b %e", &k);
+  strftime(buf, sizeof buf, "%a", &k);
   return buf;
 }
 
@@ -121,34 +121,95 @@ String favOwner(const Game& g) {
   return "";
 }
 
-// ---- the schedule, loaded in bulk ----
-// Both leagues for 3 days at a time, so switching tab or day is instant.
-// Kept while "My games" is open, and reloaded after a few minutes.
-constexpr int CHUNK = 3;
+// ---- the schedule ----
+// Today is loaded first and shown straight away. The other days load behind it
+// in a task of their own, so the screen keeps responding meanwhile.
+//
+// Who may touch what: the loader only ever fills in a list that isn't loaded,
+// and only this screen empties one, so the screen can read a loaded list
+// freely. Everything else here is used under the lock.
 constexpr uint32_t FRESH_MS = 5 * 60 * 1000;
-constexpr uint32_t MIN_BLOCK = 50000;  // keep room for the next download
 
 struct DayList {
   bool loaded = false, ok = false;
   uint32_t atMs = 0;
   std::vector<Game> games;
 };
-DayList gDays[2][DAYS_AHEAD + 1];  // [nfl][day]
-String gDay0;                      // today's date when gDays was filled
+DayList gDays[2][DAYS];       // [nfl][day]
+String gDay0;                 // today's date when gDays was filled
+bool gOpen = false;           // the screen is up: keep loading
+bool gLoading = false;        // the loader task is running
+uint32_t gRound = 0;          // goes up when gDays is emptied: older downloads are dropped
+int gWantNfl = 0, gWantDay = 0;  // what's on screen: loaded first
+
+struct Locked {
+  Locked() { xSemaphoreTake(lock(), portMAX_DELAY); }
+  ~Locked() { xSemaphoreGive(lock()); }
+  static SemaphoreHandle_t lock() {
+    static SemaphoreHandle_t l = xSemaphoreCreateMutex();
+    return l;
+  }
+};
 
 const char* leagueOf(int nfl) { return nfl ? "nfl" : "college-football"; }
 
-bool needsLoad(const DayList& d) { return !d.loaded || millis() - d.atMs > FRESH_MS; }
-
-void freeDay(DayList& d) {
-  d = DayList();
-  d.games.shrink_to_fit();
+// Call with the lock held.
+void clearDays() {
+  for (auto& lg : gDays)
+    for (DayList& d : lg) d = DayList();
+  gDay0 = "";
+  gRound++;
 }
 
-void clearCache() {
-  for (auto& lg : gDays)
-    for (DayList& d : lg) freeDay(d);
-  gDay0 = "";
+// Downloads one list that's needed: what's on screen first, then that day's
+// other league, then the rest in order. False if there's nothing to do.
+bool loadNext() {
+  int nfl = -1, day = 0;
+  uint32_t round;
+  String date;
+  {
+    Locked l;
+    if (!gOpen) return false;
+    for (int i = -1; i < DAYS && nfl < 0; i++) {
+      int d = i < 0 ? gWantDay : i;
+      for (int n : {gWantNfl, 1 - gWantNfl}) {
+        if (nfl < 0 && !gDays[n][d].loaded) nfl = n, day = d;
+      }
+    }
+    if (nfl < 0) return false;
+    round = gRound;
+    date = dayKey(day);
+  }
+  std::vector<Game> games;
+  bool ok = fetchDayGames(leagueOf(nfl), date, games);
+  Locked l;
+  if (round != gRound) return true;  // the screen was closed meanwhile
+  DayList& d = gDays[nfl][day];
+  d.ok = ok;
+  d.games.clear();
+  if (ok) d.games.swap(games);
+  d.atMs = millis();
+  d.loaded = true;
+  return true;
+}
+
+void loaderTask(void*) {
+  {
+    NetForeground fg;  // worth a retry, and no spinner: this screen is being drawn on
+    for (;;) {
+      if (loadNext()) continue;
+      Locked l;
+      bool todo = false;
+      for (auto& lg : gDays)
+        for (DayList& d : lg) todo |= !d.loaded;
+      if (gOpen && todo) continue;  // something was added just now
+      gLoading = false;
+      Serial.printf("[games] loader done, heap %u, max block %u, stack spare %u\n", ESP.getFreeHeap(),
+                    ESP.getMaxAllocHeap(), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+      break;
+    }
+  }
+  vTaskDelete(nullptr);
 }
 
 void loadingBar(TFT_eSPI& tft, int done, int total) {
@@ -158,78 +219,148 @@ void loadingBar(TFT_eSPI& tft, int done, int total) {
   if (fw > 0) tft.fillRoundRect(x, y, max(fw, h), h, 6, col::accent);
 }
 
-void fetchDay(int nfl, int day) {
-  DayList& d = gDays[nfl][day];
-  d.ok = fetchDayGames(leagueOf(nfl), dayKey(day), d.games);
-  d.loaded = true;
-  d.atMs = millis();
-  if (!d.ok) d.games.clear();
+bool isLoaded(int nfl, int day) {
+  Locked l;
+  return gDays[nfl][day].loaded;
 }
 
-// Makes sure both leagues are loaded for the 3-day block holding `day`.
-void ensureBlock(TFT_eSPI& tft, int day) {
-  NetForeground fg;
-  if (gDay0 != dayKey(0)) {  // past midnight: day numbers have moved
-    clearCache();
+// Puts this list first in the queue, drops anything out of date, and makes
+// sure the loader is running if there's something to load.
+void want(int nfl, int day) {
+  Locked l;
+  if (gDay0 != dayKey(0)) {  // just opened, or past midnight: day numbers have moved
+    clearDays();
     gDay0 = dayKey(0);
   }
-  int from = day / CHUNK * CHUNK, to = min(from + CHUNK - 1, DAYS_AHEAD);
-  int todo = 0;
-  for (int n = 0; n < 2; n++)
-    for (int d = from; d <= to; d++) todo += needsLoad(gDays[n][d]);
-  if (!todo) return;
-  if (ESP.getMaxAllocHeap() < MIN_BLOCK) {  // short on memory: drop the other days
-    for (int n = 0; n < 2; n++)
-      for (int d = 0; d <= DAYS_AHEAD; d++)
-        if (d < from || d > to) freeDay(gDays[n][d]);
-  }
-  String range = from == to ? dayLabel(from) : dayLabel(from) + " to " + dayLabel(to);
-  showLoading(tft, "Reading the TV listings", "College and NFL, " + range);
-  int done = 0;
-  loadingBar(tft, 0, todo);
-  for (int d = from; d <= to; d++) {
-    for (int n = 0; n < 2; n++) {
-      if (!needsLoad(gDays[n][d])) continue;
-      fetchDay(n, d);
-      loadingBar(tft, ++done, todo);
+  gWantNfl = nfl;
+  gWantDay = day;
+  bool todo = false;
+  for (auto& lg : gDays) {
+    for (DayList& d : lg) {
+      if (d.loaded && millis() - d.atMs > FRESH_MS) d = DayList();
+      todo |= !d.loaded;
     }
   }
-  Serial.printf("[games] days %d-%d loaded, heap %u, max block %u\n", from, to, ESP.getFreeHeap(),
-                ESP.getMaxAllocHeap());
+  if (!todo || gLoading) return;
+  // Core 0, next to the Wi-Fi: the screen and the lights run on core 1.
+  gLoading = xTaskCreatePinnedToCore(loaderTask, "games", 10240, nullptr, 1, nullptr, 0) == pdPASS;
 }
 
-void runAddGames(TFT_eSPI& tft) {
+// Waits for a list (or the whole day's two), with a loading screen if it isn't
+// here yet.
+void waitFor(TFT_eSPI& tft, int nfl, int day, bool both) {
+  want(nfl, day);
+  auto ready = [&] { return (int)isLoaded(nfl, day) + (both ? (int)isLoaded(!nfl, day) : 0); };
+  const int total = both ? 2 : 1;
+  int got = ready();
+  if (got == total) return;
+  String what = both ? "NFL and college" : nfl ? "NFL" : "College";
+  showLoading(tft, "Reading the TV listings", what + " games, " + dayLabel(day));
+  loadingBar(tft, got, total);
+  while (got < total) {
+    watchdog::feed();
+    bool running;
+    {
+      Locked l;
+      running = gLoading;
+    }
+    if (running) delay(10);
+    else loadNext();  // no memory for the task: load it here instead
+    int now = ready();
+    if (now != got) loadingBar(tft, got = now, total);
+  }
+}
+
+// Call with the lock held.
+bool inSchedule(const String& eventId) {
+  for (auto& lg : gDays)
+    for (DayList& d : lg)
+      for (const Game& g : d.games)
+        if (g.eventId == eventId) return true;
+  return false;
+}
+
+// Whether a picked game belongs at the top of Today because no day lists it
+// (one still going after midnight, or a download that failed), so that it can
+// always be unpicked. Call with the lock held.
+bool unlisted(const Game& g) {
+  if (inSchedule(g.eventId)) return false;
+  time_t t = g.start;
+  struct tm k;
+  localtime_r(&t, &k);
+  char date[12];
+  strftime(date, sizeof date, "%Y%m%d", &k);
+  if (gDay0 >= date) return true;
+  for (auto& lg : gDays)  // a later game: its day may just not be loaded yet
+    for (DayList& d : lg)
+      if (!d.loaded) return false;
+  return true;
+}
+
+}  // namespace
+
+void run(TFT_eSPI& tft) {
+  struct FreeOnExit {
+    ~FreeOnExit() {  // the schedule's memory goes back to the dashboard
+      Locked l;
+      gOpen = false;  // the loader stops after the download it's on
+      clearDays();
+    }
+  } freeOnExit;
   constexpr int ROWS = 5, ROW_Y = 94, ROW_H = 38;
-  const Rect tabC{8, 50, 112, 36}, tabN{124, 50, 76, 36};
-  const Rect bPrevDay{212, 50, 44, 36}, bNextDay{428, 50, 44, 36};
+  const Rect tabC{8, 50, 102, 36}, tabN{114, 50, 64, 36};
+  auto dayRect = [](int d) { return Rect{(int16_t)(200 + d * 92), 50, 88, 36}; };
   const Rect bPrev{8, 286, 96, 30}, bNext{376, 286, 96, 30};
   const Rect listArea{8, ROW_Y, 464, ROWS * ROW_H};
   auto rowRect = [](int i) { return Rect{8, (int16_t)(ROW_Y + i * ROW_H), 464, ROW_H - 4}; };
 
   static bool nfl = false;  // remembers the last league
   int day = 0, page = 0;
+  {
+    Locked l;
+    gOpen = true;
+  }
+  std::vector<Game> pickedBefore;  // copies: unticking one keeps its row
+  for (const picks::Entry& e : picks::all()) pickedBefore.push_back(e.view());
+  // A loaded day's games in a league, with any unlisted picks first.
+  auto listFor = [&](bool n, int d) {
+    Locked l;
+    std::vector<const Game*> out;
+    if (d == 0)
+      for (const Game& g : pickedBefore)
+        if (g.league == leagueOf(n) && unlisted(g)) out.push_back(&g);
+    for (const Game& g : gDays[n][d].games) out.push_back(&g);
+    return out;
+  };
+  // Open on today. If there's nothing on in this league try the other one, and
+  // if neither has a game left, the next day.
+  auto worthShowing = [&](bool n, int d) { return !gDays[n][d].ok || !listFor(n, d).empty(); };
+  bool found = false;
+  for (int d = 0; d < DAYS && !found; d++) {
+    waitFor(tft, nfl, d, true);
+    if (worthShowing(nfl, d)) found = true;
+    else if (worthShowing(!nfl, d)) found = true, nfl = !nfl;
+    if (found) day = d;
+  }
 
   for (;;) {
-    ensureBlock(tft, day);  // instant unless this block isn't loaded yet (or is old)
-    DayList& dl = gDays[nfl][day];
-    const std::vector<Game>& games = dl.games;
-    bool failed = !dl.ok;
+    waitFor(tft, nfl, day, false);  // instant if it's loaded
+    const std::vector<const Game*> games = listFor(nfl, day);
+    bool failed = !gDays[nfl][day].ok;
     if (page * ROWS >= (int)games.size()) page = 0;
     int pages = max<int>(1, (games.size() + ROWS - 1) / ROWS);
 
     auto& list = picks::all();
     tft.fillScreen(col::bg);
-    String title = "Add games (" + String(list.size()) + " of " + String(picks::MAX_PICKS) + ")";
+    String title = "Add a game (" + String(list.size()) + " of " + String(picks::MAX_PICKS) + " picked)";
     drawHeader(tft, title.c_str(), "Done");
     drawButton(tft, tabC, "College", nfl ? col::panel : col::accent, col::text, 4);
     drawButton(tft, tabN, "NFL", nfl ? col::accent : col::panel, col::text, 4);
-    if (day > 0) drawButton(tft, bPrevDay, "<", col::panelHi, col::text, 4);
-    if (day < DAYS_AHEAD) drawButton(tft, bNextDay, ">", col::panelHi, col::text, 4);
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(col::text, col::bg);
-    tft.drawString(dayLabel(day), 342, 69, 4);
+    for (int d = 0; d < DAYS; d++) {
+      drawButton(tft, dayRect(d), dayLabel(d).c_str(), d == day ? col::accent : col::panel, col::text, 4);
+    }
 
-    if (failed) {
+    if (failed && games.empty()) {
       drawCentered(tft, "Can't reach ESPN", 170, 4, col::danger, col::bg);
       drawCentered(tft, "Tap here to try again.", 200, 2, col::muted, col::bg);
     } else if (games.empty()) {
@@ -238,7 +369,7 @@ void runAddGames(TFT_eSPI& tft) {
     for (int i = 0; i < ROWS; i++) {
       size_t idx = page * ROWS + i;
       if (idx >= games.size()) break;
-      const Game& g = games[idx];
+      const Game& g = *games[idx];
       Rect r = rowRect(i);
       bool picked = picks::contains(g.eventId);
       String owner = favOwner(g);
@@ -257,12 +388,13 @@ void runAddGames(TFT_eSPI& tft) {
       String m = matchup(g);
       tft.drawString(m, r.x + 40, r.y + r.h / 2 + 1, 4);
       int after = r.x + 40 + tft.textWidth(m, 4) + 10;
-      String status = rowStatus(g);
+      bool extra = day == 0 && g.start - time(nullptr) > 86400L;  // an unlisted pick, days away
+      String status = extra ? formatKickoff(g.start, g.timeValid) : rowStatus(g);
       tft.setTextDatum(MR_DATUM);
       tft.setTextColor(g.state == "in" ? col::live : col::gold, fill);
       tft.drawString(status, r.x + r.w - 10, r.y + r.h / 2 + 1, 2);
       int statusX = r.x + r.w - 10 - tft.textWidth(status, 2) - 10;
-      String note = owner.length() ? owner + "'s game" : g.label.length() ? g.label : g.tv;
+      String note = owner.length() ? owner + " game" : g.label.length() ? g.label : g.tv;
       if (statusX - after > 30 && note.length()) {
         tft.setTextDatum(ML_DATUM);
         tft.setTextColor(owner.length() ? col::gold : col::muted, fill);
@@ -279,13 +411,14 @@ void runAddGames(TFT_eSPI& tft) {
     if (BACK_TAP.contains(p.x, p.y)) return;
     if (tabC.contains(p.x, p.y) && nfl) { nfl = false; page = 0; continue; }
     if (tabN.contains(p.x, p.y) && !nfl) { nfl = true; page = 0; continue; }
-    if (day > 0 && bPrevDay.contains(p.x, p.y)) { day--; page = 0; continue; }
-    if (day < DAYS_AHEAD && bNextDay.contains(p.x, p.y)) { day++; page = 0; continue; }
-    if (failed && listArea.contains(p.x, p.y)) {
-      showLoading(tft, "Reading the TV listings",
-                  (nfl ? "NFL games, " : "College games, ") + dayLabel(day));
-      NetForeground fg;
-      fetchDay(nfl, day);
+    for (int d = 0; d < DAYS; d++) {
+      if (dayRect(d).contains(p.x, p.y)) day = d, page = 0;
+    }
+    if (failed && games.empty() && listArea.contains(p.x, p.y)) {
+      Locked l;  // everything that failed is loaded again, this one first
+      for (auto& lg : gDays)
+        for (DayList& d : lg)
+          if (d.loaded && !d.ok) d = DayList();
       continue;
     }
     if (pages > 1 && page > 0 && bPrev.contains(p.x, p.y)) { page--; continue; }
@@ -293,17 +426,17 @@ void runAddGames(TFT_eSPI& tft) {
     for (int i = 0; i < ROWS; i++) {
       size_t idx = page * ROWS + i;
       if (idx >= games.size() || !rowRect(i).contains(p.x, p.y)) continue;
-      const Game& g = games[idx];
+      const Game& g = *games[idx];
       String owner = favOwner(g);
       int at = picks::indexOf(g.eventId);
       if (owner.length()) {
-        showMessage(tft, "Already on your display", "This is " + owner + "'s game, so it shows anyway.",
+        showMessage(tft, "Already on your display", "This is the " + owner + " game, so it's already in the line-up.",
                     col::gold);
       } else if (at >= 0) {
         picks::remove(at);  // tap again to unpick
       } else if ((int)list.size() >= picks::MAX_PICKS) {
         showMessage(tft, "That's the limit",
-                    "You can pick up to " + String(picks::MAX_PICKS) + " games. Remove one first.",
+                    "You can pick up to " + String(picks::MAX_PICKS) + " games. Untick one first.",
                     col::gold);
       } else {
         bool above;
@@ -311,70 +444,6 @@ void runAddGames(TFT_eSPI& tft) {
         if (choosePriority(tft, g, above, pos)) picks::add(g, above, pos);
       }
       break;
-    }
-  }
-}
-
-String pickStatus(const picks::Entry& e) {
-  if (e.loaded && e.game.state == "in") return "LIVE " + e.game.away.score + "-" + e.game.home.score;
-  if (e.loaded && e.game.state == "post") return "Final";
-  return formatKickoff(e.start, !e.loaded || e.game.timeValid);
-}
-
-}  // namespace
-
-void runMyGames(TFT_eSPI& tft) {
-  struct FreeOnExit {
-    ~FreeOnExit() { clearCache(); }  // the schedule's memory goes back to the dashboard
-  } freeOnExit;
-  const Rect bAdd{330, 5, 144, 34};
-  auto rowRect = [](int i) { return Rect{8, (int16_t)(52 + i * 44), 464, 40}; };
-  for (;;) {
-    auto& list = picks::all();
-    tft.fillScreen(col::bg);
-    drawHeader(tft, "My games", "Back");
-    bool full = (int)list.size() >= picks::MAX_PICKS;
-    if (!full) drawButton(tft, bAdd, "+ Add games", col::accent, col::text, 4);
-    if (list.empty()) {
-      drawCentered(tft, "No games picked yet", 130, 4, col::text, col::bg);
-      drawWrapped(tft,
-                  "Pick any NFL or college game and the display shows it live, just like one of "
-                  "your teams. It's removed by itself once it's over.",
-                  SCREEN_W / 2, 162, SCREEN_W - 80, 2, 20, 4, col::muted, col::bg);
-    }
-    for (size_t i = 0; i < list.size(); i++) {
-      const picks::Entry& e = list[i];
-      Rect r = rowRect(i);
-      tft.fillRoundRect(r.x, r.y, r.w, r.h, 6, col::panel);
-      tft.setTextDatum(ML_DATUM);
-      tft.setTextColor(col::text, col::panel);
-      tft.drawString(e.matchup(), r.x + 12, r.y + r.h / 2 + 1, 4);
-      bool live = e.loaded && e.game.state == "in";
-      tft.setTextDatum(MR_DATUM);
-      tft.setTextColor(live ? col::live : col::muted, col::panel);
-      int sx = r.x + r.w - 104;
-      tft.drawString(fitText(tft, pickStatus(e), 170, 2), sx, r.y + (e.aboveFavs ? 12 : 21), 2);
-      if (e.aboveFavs) {
-        tft.setTextColor(col::gold, col::panel);
-        tft.drawString("ahead of favourites", sx, r.y + 29, 2);
-      }
-      Rect rm{(int16_t)(r.x + r.w - 94), (int16_t)(r.y + 4), 88, 32};
-      drawButton(tft, rm, "Remove", col::danger, col::text, 2);
-    }
-
-    TouchPoint p = waitTap();
-    if (BACK_TAP.contains(p.x, p.y)) return;
-    if (!full && bAdd.contains(p.x, p.y)) {
-      runAddGames(tft);
-      continue;
-    }
-    for (size_t i = 0; i < list.size(); i++) {
-      Rect r = rowRect(i);
-      Rect rmTap{(int16_t)(r.x + r.w - 110), r.y, 110, r.h};  // generous: resistive touch
-      if (rmTap.contains(p.x, p.y)) {
-        picks::remove(i);
-        break;
-      }
     }
   }
 }

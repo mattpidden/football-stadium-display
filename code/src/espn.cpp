@@ -62,6 +62,7 @@ void eventFilter(JsonObject ev) {
   JsonObject t = cp["team"].to<JsonObject>();
   teamFieldsFilter(t);
   t["logo"] = true;               // /scoreboard
+  t["color"] = true;              // /scoreboard
   t["logos"][0]["href"] = true;   // /teams
 }
 
@@ -115,6 +116,7 @@ void parseEvent(JsonVariantConst ev, Game& g) {
     if (!logo) logo = t["logos"][0]["href"].as<const char*>();
     s.logo = logo ? logo : "";
     s.score = scoreText(cp["score"]);
+    s.color = hex565(t["color"] | "", 0);
     int rank = cp["curatedRank"]["current"] | 0;
     s.rank = (rank >= 1 && rank <= 25) ? rank : 0;  // ESPN uses 99 for unranked
   }
