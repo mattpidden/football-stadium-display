@@ -11,7 +11,7 @@ struct Fav {
   char name[24];  // e.g. "Chiefs"
 };
 
-constexpr int MAX_FAVS = 4;
+constexpr int MAX_FAVS = 5;
 
 // Ordered: if two favourites play at once, the earlier one is shown.
 struct Favs {

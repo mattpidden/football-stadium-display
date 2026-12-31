@@ -72,6 +72,13 @@ void teamPair(const LiveData& d, uint16_t& away, uint16_t& home) {
 }
 
 namespace {
+// The home team's colour, bright enough for big words on a dark screen, and the
+// same one the kickoff map and cards use.
+uint16_t homeWords(const LiveData& d) {
+  uint16_t away, home;
+  teamPair(d, away, home);
+  return brighten(home);
+}
 
 // The other team colour, as long as it stands out against `primary`.
 uint16_t secondary(const LiveTeam& t, uint16_t primary) {
@@ -552,6 +559,13 @@ uint16_t vivid(uint16_t primary, uint16_t alt) {
   return col::accent;
 }
 
+uint16_t brighten(uint16_t c) {
+  int r = (c >> 11) << 3, g = ((c >> 5) & 0x3F) << 2, b = (c & 0x1F) << 3;
+  int top = max(r, max(g, b));
+  if (top == 0 || top >= 150) return c;
+  return rgb(r * 150 / top, g * 150 / top, b * 150 / top);
+}
+
 uint16_t vivid(const LiveTeam& t) { return vivid(t.color, t.alt); }
 
 uint16_t textOn(uint16_t bg) { return lum(bg) > 150 ? BLACK : WHITE; }
@@ -581,6 +595,20 @@ void bigText(TFT_eSPI& tft, const String& s, int x, int y, int maxW, uint16_t fg
   tft.setTextColor(fg);
   tft.drawString(text, x, y);
   tft.setTextFont(1);  // back to numbered fonts (clears the free font)
+}
+
+void bigTyped(TFT_eSPI& tft, const String& s, int chars, int x, int y, int maxW, uint16_t fg,
+              int shadow, uint16_t shadowColor, int largest) {
+  int size = largest;
+  tft.setFreeFont(FONTS[size]);
+  while (size < 2 && tft.textWidth(s) > maxW) tft.setFreeFont(FONTS[++size]);
+  if (chars >= (int)s.length() || tft.textWidth(s) > maxW) {
+    bigText(tft, s, x, y, maxW, fg, shadow, shadowColor, size);
+    return;
+  }
+  String part = s.substring(0, chars);
+  int cx = x - (tft.textWidth(s) - tft.textWidth(part)) / 2;
+  bigText(tft, part, cx, y, maxW, fg, shadow, shadowColor, size);
 }
 
 bool bigTextFits(TFT_eSPI& tft, const String& s, int maxW) {
@@ -851,9 +879,32 @@ void fourthQuarter(TFT_eSPI& tft, const LiveTeam& t, const char* lines) {
   wait(2600);
 }
 
-void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
-  leds::Scope lights;  // stand LEDs back to normal when this ends
-  uint16_t homeC = vivid(d.home);
+namespace {
+
+// Both logos and names with VS between, sliding in from the sides in `frames`
+// steps (1 = just there). Leaves the bottom of the screen free.
+void teamsFacing(TFT_eSPI& tft, const LiveData& d, int frames) {
+  const int LY = 40, AX = 70, HX = SCREEN_W - 70 - 96;
+  int ax = -96, hx = SCREEN_W;
+  for (int f = 1; f <= frames; f++) {
+    int nax = -96 + (AX + 96) * f / frames, nhx = SCREEN_W - (SCREEN_W - HX) * f / frames;
+    tft.fillRect(ax, LY, nax - ax, 96, col::card);
+    tft.fillRect(nhx + 96, LY, hx - nhx, 96, col::card);
+    drawLogo(tft, d.away.logo, nax, LY, 96, d.away.abbr);
+    drawLogo(tft, d.home.logo, nhx, LY, 96, d.home.abbr);
+    ax = nax, hx = nhx;
+  }
+  bigText(tft, "VS", SCREEN_W / 2, LY + 48, 100, col::muted, 0, BLACK, 1);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(col::text, col::card);
+  tft.drawString(d.away.name, AX + 48, LY + 116, 4);
+  tft.drawString(d.home.name, HX + 48, LY + 116, 4);
+}
+
+// The stadium at night, its name, and the teams flying in. `slow` holds each
+// part longer. True if it was tapped away.
+bool enterStadium(TFT_eSPI& tft, const LiveData& d, bool slow) {
+  uint16_t homeC = homeWords(d);
   const uint16_t STEEL = rgb(60, 62, 72), FRAME = rgb(38, 40, 48), BEAM = rgb(52, 52, 38);
   const int towers[2] = {80, 400};
 
@@ -871,12 +922,12 @@ void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
       tft.fillCircle(bx, by, 8, rgb(255, 245, 200));
       tft.fillCircle(bx, by, 4, WHITE);
     }
-    if (wait(70)) return;
+    if (wait(70)) return true;
   }
   for (int x : towers) {
     tft.fillTriangle(x, 100, x < 240 ? 140 : 160, 320, x < 240 ? 320 : 340, 320, BEAM);
   }
-  if (wait(400)) return;
+  if (wait(400)) return true;
 
   // 2. Floodlights on.
   leds::play(leds::Fx::Solid, WHITE);
@@ -910,32 +961,22 @@ void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
   String city = d.city + (d.region.length() ? ", " + d.region : "");
   city.toUpperCase();
   drawCentered(tft, city, 222, 4, col::text, col::card);
-  if (wait(2200)) return;
+  if (wait(slow ? 4200 : 2200)) return true;
 
   // 4. Teams fly in from either side.
   tft.fillScreen(col::card);
-  const int LY = 40, AX = 70, HX = SCREEN_W - 70 - 96;
-  int ax = -96, hx = SCREEN_W;
   uint16_t awayLed, homeLed;
   teamPair(d, awayLed, homeLed);
   leds::play(leds::Fx::Curtains, awayLed, homeLed, 500);  // the teams run out
   leds::fieldPlay(leds::FieldFx::RunOut, awayLed, homeLed, 700);
-  for (int f = 1; f <= 14; f++) {
-    int nax = -96 + (AX + 96) * f / 14, nhx = SCREEN_W - (SCREEN_W - HX) * f / 14;
-    tft.fillRect(ax, LY, nax - ax, 96, col::card);
-    tft.fillRect(nhx + 96, LY, hx - nhx, 96, col::card);
-    drawLogo(tft, d.away.logo, nax, LY, 96, d.away.abbr);
-    drawLogo(tft, d.home.logo, nhx, LY, 96, d.home.abbr);
-    ax = nax, hx = nhx;
-  }
-  bigText(tft, "VS", SCREEN_W / 2, LY + 48, 100, col::muted, 0, BLACK, 1);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(col::text, col::card);
-  tft.drawString(d.away.name, AX + 48, LY + 116, 4);
-  tft.drawString(d.home.name, HX + 48, LY + 116, 4);
-  if (wait(700)) return;
+  teamsFacing(tft, d, 14);
+  return wait(slow ? 2600 : 700);
+}
 
-  // 5. KICKOFF!
+// The teams on screen, "KICKOFF!" underneath.
+void kickoffFlash(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
+  uint16_t homeC = homeWords(d), awayLed, homeLed;
+  teamPair(d, awayLed, homeLed);
   leds::play(leds::Fx::Blink, homeC, BLACK, 160);
   leds::fieldPlay(leds::FieldFx::Blink, WHITE, homeC, 160);
   for (int i = 0; i < 6; i++) {
@@ -955,6 +996,27 @@ void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
     return;
   }
   wait(1500);
+}
+
+}  // namespace
+
+void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
+  leds::Scope lights;  // stand LEDs back to normal when this ends
+  if (!enterStadium(tft, d, false)) kickoffFlash(tft, d, homeLore);
+}
+
+void arrive(TFT_eSPI& tft, const LiveData& d) {
+  leds::Scope lights;
+  enterStadium(tft, d, true);
+}
+
+void kickoff(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore) {
+  leds::Scope lights;
+  uint16_t homeC = homeWords(d);
+  strobe(tft, homeC, col::card, 5);
+  tft.fillScreen(col::card);
+  teamsFacing(tft, d, 1);
+  kickoffFlash(tft, d, homeLore);
 }
 
 void halftimeIntro(TFT_eSPI& tft, const LiveData& d) {

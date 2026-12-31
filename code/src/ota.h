@@ -22,9 +22,10 @@ int version();  // FW_VERSION
 void bootCheck();
 // A new version is only confirmed (kept after a restart) once it has shown it
 // can do everything it needs to fetch the next one: the dashboard loaded, an
-// ESPN download worked, and GitHub's releases answered. Until then a restart
+// ESPN download worked, GitHub's releases answered, and 3 minutes have passed. Until then a restart
 // (power cut, crash, watchdog) goes back to the previous version.
 void appReady();   // the dashboard has loaded
+bool onTrial();    // a new version is running that isn't confirmed yet
 void networkOk();  // a download from ESPN worked (called by net.cpp)
 
 struct Release {

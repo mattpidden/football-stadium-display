@@ -205,8 +205,17 @@ constexpr int KEY_PITCH_X = 48;
 constexpr int KEY_W = 44;
 constexpr size_t MAX_PASS = 63;  // WPA2 limit
 
+// What the keyboard is asking for.
+struct Prompt {
+  String title;
+  const char* placeholder;
+  const char* done;  // the green button
+  size_t maxLen;
+  bool password;  // hidden until you tap Show
+};
+
 const Rect btnCancel{6, 6, 84, 32};
-const Rect field{8, 52, SCREEN_W - 100, 48};
+Rect field{8, 52, SCREEN_W - 100, 48};  // full width without a Show button
 const Rect btnShow{SCREEN_W - 86, 52, 78, 48};
 const Rect btnShift{2, KB_Y0 + 2 * KEY_PITCH_Y, 66, KEY_H};
 const Rect btnDel{SCREEN_W - 68, KB_Y0 + 2 * KEY_PITCH_Y, 66, KEY_H};
@@ -225,7 +234,7 @@ void drawKey(TFT_eSPI& tft, const Rect& r, char c, uint16_t fill) {
   drawButton(tft, r, s, fill, col::text, 4);
 }
 
-void drawKeyboard(TFT_eSPI& tft, int layer) {
+void drawKeyboard(TFT_eSPI& tft, int layer, const Prompt& ask) {
   tft.fillRect(0, KB_Y0, SCREEN_W, SCREEN_H - KB_Y0, col::bg);
   for (int row = 0; row < 3; row++) {
     const char* keys = LAYERS[layer][row];
@@ -237,16 +246,16 @@ void drawKeyboard(TFT_eSPI& tft, int layer) {
   drawButton(tft, btnDel, "del", col::keySpecial);
   drawButton(tft, btnMode, layer < 2 ? "123" : "ABC", col::keySpecial);
   drawButton(tft, btnSpace, "space", col::key);
-  drawButton(tft, btnConnect, "Connect", col::accent);
+  drawButton(tft, btnConnect, ask.done, col::accent);
 }
 
-void drawField(TFT_eSPI& tft, const String& pass, bool show) {
+void drawField(TFT_eSPI& tft, const String& pass, bool show, const Prompt& ask) {
   tft.fillRoundRect(field.x, field.y, field.w, field.h, 6, col::panel);
   tft.setTextDatum(ML_DATUM);
   int maxW = field.w - 28;
   if (pass.isEmpty()) {
     tft.setTextColor(col::muted, col::panel);
-    tft.drawString("Password", field.x + 12, field.y + field.h / 2 + 1, 4);
+    tft.drawString(ask.placeholder, field.x + 12, field.y + field.h / 2 + 1, 4);
     tft.fillRect(field.x + 10, field.y + 10, 2, field.h - 20, col::accent);
     return;
   }
@@ -268,19 +277,19 @@ void flash(TFT_eSPI& tft, const Rect& r, const char* label, uint16_t normal) {
 }
 
 // Returns false if the user cancelled.
-bool promptPassword(TFT_eSPI& tft, const String& ssid, String& pass) {
-  pass = "";
-  int layer = 0;
-  bool show = false;
+bool promptText(TFT_eSPI& tft, const Prompt& ask, String& pass) {
+  int layer = ask.password || pass.length() ? 0 : 1;  // a name starts with a capital
+  bool show = !ask.password;
+  field.w = ask.password ? SCREEN_W - 100 : SCREEN_W - 16;
 
   tft.fillScreen(col::bg);
   drawButton(tft, btnCancel, "Cancel", col::panelHi);
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(col::text, col::bg);
-  tft.drawString(fitText(tft, ssid, SCREEN_W - 120, 4), 104, 23, 4);
-  drawButton(tft, btnShow, "Show", col::panelHi);
-  drawField(tft, pass, show);
-  drawKeyboard(tft, layer);
+  tft.drawString(fitText(tft, ask.title, SCREEN_W - 120, 4), 104, 23, 4);
+  if (ask.password) drawButton(tft, btnShow, "Show", col::panelHi);
+  drawField(tft, pass, show, ask);
+  drawKeyboard(tft, layer, ask);
 
   TouchPoint p;
   for (;;) {
@@ -291,32 +300,36 @@ bool promptPassword(TFT_eSPI& tft, const String& ssid, String& pass) {
     if (btnCancel.contains(p.x, p.y)) return false;
     if (btnConnect.contains(p.x, p.y)) return true;
 
-    if (btnShow.contains(p.x, p.y)) {
+    if (ask.password && btnShow.contains(p.x, p.y)) {
       show = !show;
       drawButton(tft, btnShow, show ? "Hide" : "Show", col::panelHi);
-      drawField(tft, pass, show);
+      drawField(tft, pass, show, ask);
       continue;
     }
     if (btnDel.contains(p.x, p.y)) {
       flash(tft, btnDel, "del", col::keySpecial);
       if (pass.length()) pass.remove(pass.length() - 1);
-      drawField(tft, pass, show);
+      if (pass.isEmpty() && !ask.password && layer == 0) {
+        layer = 1;
+        drawKeyboard(tft, layer, ask);
+      }
+      drawField(tft, pass, show, ask);
       continue;
     }
     if (btnShift.contains(p.x, p.y)) {
       layer = layer == 0 ? 1 : layer == 1 ? 0 : layer == 2 ? 3 : 2;
-      drawKeyboard(tft, layer);
+      drawKeyboard(tft, layer, ask);
       continue;
     }
     if (btnMode.contains(p.x, p.y)) {
       layer = layer < 2 ? 2 : 0;
-      drawKeyboard(tft, layer);
+      drawKeyboard(tft, layer, ask);
       continue;
     }
     if (btnSpace.contains(p.x, p.y)) {
       flash(tft, btnSpace, "space", col::key);
-      if (pass.length() < MAX_PASS) pass += ' ';
-      drawField(tft, pass, show);
+      if (pass.length() < ask.maxLen) pass += ' ';
+      drawField(tft, pass, show, ask);
       continue;
     }
 
@@ -326,11 +339,11 @@ bool promptPassword(TFT_eSPI& tft, const String& ssid, String& pass) {
       for (int i = 0; i < n; i++) {
         Rect r = keyRect(row, i, n);
         if (!r.contains(p.x, p.y)) continue;
-        if (pass.length() < MAX_PASS) pass += keys[i];
-        drawField(tft, pass, show);
+        if (pass.length() < ask.maxLen) pass += keys[i];
+        drawField(tft, pass, show, ask);
         if (layer == 1) {  // shift is one-shot, like a phone keyboard
           layer = 0;
-          drawKeyboard(tft, layer);
+          drawKeyboard(tft, layer, ask);
         } else {
           char s[2] = {keys[i], 0};
           flash(tft, r, s, col::key);
@@ -346,6 +359,10 @@ bool promptPassword(TFT_eSPI& tft, const String& ssid, String& pass) {
 
 // ----------------------------------------------------------------- public --
 namespace wifiui {
+
+bool editText(TFT_eSPI& tft, const String& title, const char* placeholder, size_t maxLen, String& text) {
+  return promptText(tft, {title, placeholder, "Save", maxLen, false}, text);
+}
 
 void forget() {
   Preferences prefs;
@@ -397,7 +414,7 @@ bool runPicker(TFT_eSPI& tft, bool allowBack) {
       if (WiFi.isConnected() && net.ssid == WiFi.SSID()) return true;  // already on it
 
       String pass;
-      if (net.secure && !promptPassword(tft, net.ssid, pass)) {
+      if (net.secure && !promptText(tft, {net.ssid, "Password", "Connect", MAX_PASS, true}, pass)) {
         drawList(tft, nets, page, allowBack);
         break;
       }

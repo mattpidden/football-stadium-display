@@ -1,5 +1,7 @@
 #include "dashboard.h"
 
+#include <WiFi.h>
+
 #include <algorithm>
 
 #include "console.h"
@@ -11,6 +13,7 @@
 #include "night.h"
 #include "fx.h"
 #include "gamepick.h"
+#include "kickoff.h"
 #include "picks.h"
 #include "live.h"
 #include "logos.h"
@@ -183,7 +186,7 @@ const FavData& mainData() { return shown.fav >= 0 ? data[shown.fav] : pickData; 
 String signature(const FavData& d) {
   const Game& g = d.game;
   return String(d.loaded) + g.valid + g.state + g.detail + (long)g.start + g.home.id +
-         g.away.id + g.home.score + g.away.score + g.tv + d.message + d.record;
+         g.away.id + g.home.score + g.away.score + g.tv + d.message + d.record + odds::summary(g.odds);
 }
 
 void drawGear(TFT_eSPI& tft) {
@@ -329,8 +332,17 @@ void drawMainCard(TFT_eSPI& tft) {
   int ax = m.x + 20, hx = m.x + m.w - 20 - BIG;
   drawTeamLogo(tft, g.away, ax, ly, false);
   drawTeamLogo(tft, g.home, hx, ly, true);
-  fx::bigText(tft, g.neutral ? "VS" : "@", cx, ly + BIG / 2, 80, col::muted, 0, TFT_BLACK, 1);
+  // The betting line goes in the gap under the "@".
+  const bool line = g.state == "pre" && g.odds.any();
+  fx::bigText(tft, g.neutral ? "VS" : "@", cx, ly + BIG / 2 - (line ? 20 : 0), 80, col::muted, 0, TFT_BLACK, 1);
   tft.setTextDatum(MC_DATUM);
+  if (line) {
+    const int gap = hx - ax - BIG - 6;
+    tft.setTextColor(col::gold, col::card);
+    tft.drawString(g.odds.line, cx, ly + BIG / 2 + 16, tft.textWidth(g.odds.line, 4) <= gap ? 4 : 2);
+    tft.setTextColor(col::muted, col::card);
+    if (g.odds.total > 0) tft.drawString("O/U " + odds::points(g.odds.total), cx, ly + BIG / 2 + 37, 2);
+  }
   tft.setTextColor(col::text, col::card);
   int nameW = (m.w - 16) / 2;
   for (int s = 0; s < 2; s++) {
@@ -426,12 +438,28 @@ void drawAddButton(TFT_eSPI& tft) {
 }
 
 // -------------------------------------------------------------- refresh --
+// The logo cache empties itself when it's full, which a weekend of picked
+// games can do. Gets back any that are about to be drawn. Normally they're all
+// there and this does nothing.
+void ensureShownLogos() {
+  if (nothingOn() || WiFi.status() != WL_CONNECTED) return;
+  for (int pass = 0; pass < 2; pass++) {  // again, in case the first pass filled it
+    for (int s = -1; s < sideCount; s++) {
+      const FavData& d = dataFor(s < 0 ? shown : side[s]);
+      if (!d.loaded || !d.game.valid) continue;
+      ensureLogo(d.game.away.logo, s < 0 ? BIG : SMALL);
+      ensureLogo(d.game.home.logo, s < 0 ? BIG : SMALL);
+    }
+  }
+}
+
 void drawAll(TFT_eSPI& tft) {
   leds::off();  // no game on: stand and field glow faintly
   if (pregameSnoozed && !gameDay()) pregameSnoozed = false;  // e.g. that game was unpicked
   std::vector<int> off;
   if (offSnoozed && !offseasonTeams(off)) offSnoozed = false;  // a game was picked
   arrange();
+  ensureShownLogos();
   dataFor(shown);
   tft.fillScreen(col::bg);
   drawMainCard(tft);
@@ -454,6 +482,7 @@ void scheduleNext(int i, bool ok) {
   const Game& g = data[i].game;
   uint32_t wait;
   if (!ok) wait = data[i].loaded ? 60 * 1000 : 20 * 1000;  // nothing on screen yet: retry sooner
+  else if (data[i].oddsDue) wait = 5 * 1000;
   else if (g.valid && g.state == "in")
     // The live view polls this game itself (and asks for a refresh when it
     // ends), so this only needs to notice a game starting or another one.
@@ -505,6 +534,9 @@ bool refreshPick(int i) {
     long rem = (long)(g.start - time(nullptr));
     if (g.state == "pre" && rem > 15 * 60) wait = 15 * 60 * 1000;
     if (g.state == "in" && live::following(g.eventId)) wait = 10 * 60 * 1000;  // live view has it
+    // On behind another game that's filling the screen: up to 9 of these at
+    // once, and each check holds up the live view for a moment.
+    else if (g.state == "in" && live::active()) wait = 3 * 60 * 1000;
   }
   e.nextFetchMs = millis() + wait;
   if (ok && pickData.game.eventId == g.eventId) pickData.game = e.view();  // on screen: new kickoff time
@@ -515,7 +547,7 @@ String picksSignature() {
   String s;
   for (auto& e : picks::all()) {
     s += e.eventId + e.game.state + e.game.away.score + e.game.home.score + (long)e.start +
-         e.game.timeValid + e.game.tv + e.game.home.logo + ";";
+         e.game.timeValid + e.game.tv + e.game.home.logo + odds::summary(e.game.odds) + ";";
   }
   return s;
 }
@@ -541,6 +573,8 @@ const Game* liveGame() {
   return nullptr;
 }
 
+// The kickoff show's downloads happen this long before it.
+constexpr long PREPARE_SECS = 75;
 // Updates and the overnight dimming keep this far clear of a kickoff.
 constexpr long QUIET_SECS = 3 * 60 * 60;
 
@@ -655,6 +689,7 @@ static bool offseasonTeams(std::vector<int>& teams) {
 // soon -> the game-day screen (drawn on the next loop pass).
 static void showRightScreen(TFT_eSPI& tft) {
   if (const Game* lg = liveGame()) {
+    if (!kickoff::showing(lg->eventId)) kickoff::stop();
     live::begin(*gFavs, *lg);
     live::redraw(tft);
   } else if (pregameSnoozed || !gameDay()) {
@@ -669,6 +704,7 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   pinOn = false;
   live::stop();
   pregame::stop();
+  kickoff::stop();
   for (int i = 0; i < favs.count; i++) {
     data[i] = FavData();
     showLoading(tft, loadingPhrase(favs.items[i], i), "Getting the next game");
@@ -677,8 +713,12 @@ void dashboardBegin(TFT_eSPI& tft, const Favs& favs) {
   }
   picks::load();
   picks::takeRemoved();
-  if (!picks::all().empty()) showLoading(tft, "Checking the other games", "Your picked games");
-  for (int i = (int)picks::all().size() - 1; i >= 0; i--) refreshPick(i);  // may drop finished ones
+  const int total = picks::all().size();
+  for (int i = total - 1; i >= 0; i--) {  // backwards: finished ones are dropped
+    showLoading(tft, "Checking the other games",
+                "Picked game " + String(total - i) + " of " + String(total));
+    refreshPick(i);
+  }
   pickSig = picksSignature();
   shownFavs = favs;
   ota::appReady();  // a freshly installed update is confirmed once its downloads work too
@@ -690,6 +730,7 @@ void dashboardReload(TFT_eSPI& tft, const Favs& favs) {
   gFavs = &favs;
   pinOn = false;
   pregame::stop();
+  if (!live::active()) kickoff::stop();
   applyRemovals();  // picked games removed in Settings
   loadNewPicks(tft);
   FavData old[MAX_FAVS];
@@ -741,6 +782,7 @@ void dashboardResume(TFT_eSPI& tft) {
   loadNewPicks(tft);
   pregame::stop();  // the game-day screen redraws itself on the next pass
   offseason::stop();  // so does the off-season one
+  if (!live::active()) kickoff::stop();  // and the wait for kickoff
   if (live::active()) live::redraw(tft);
   else if (pregameSnoozed || !gameDay()) drawAll(tft);
 }
@@ -750,6 +792,7 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
   if (consoleTakeDemo(scene)) {
     runPreviewScene(tft, scene);
     pregame::stop();  // redrawn on the next pass if it's still game time
+    kickoff::stop();
     if (live::active()) live::redraw(tft);
     else drawAll(tft);
     return DashAction::None;
@@ -784,7 +827,10 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
 
   // A favourite is playing: the live view takes over the whole screen.
   const Game* lg = liveGame();
-  if (lg && !live::following(lg->eventId)) live::begin(*gFavs, *lg);
+  if (lg && !live::following(lg->eventId)) {
+    if (!kickoff::showing(lg->eventId)) kickoff::stop();  // a different game
+    live::begin(*gFavs, *lg);
+  }
   if (live::active()) {
     pregame::stop();
     live::Result r = live::tick(tft);
@@ -797,24 +843,45 @@ DashAction dashboardLoop(TFT_eSPI& tft) {
     return DashAction::None;
   }
 
-  // Kickoff within half an hour: the game-day screen takes over.
+  // Kickoff within half an hour: the game-day screen takes over. At kickoff
+  // time it's off to the stadium, until the first play.
   if (pregameSnoozed && millis() - pregameSnoozedAt >= PIN_MS) pregameSnoozed = false;
   Shown pg;
   if (!pregameSnoozed && gameDay(pg)) {
-    const String& id = pg.fav >= 0 ? data[pg.fav].game.eventId : pg.eventId;
-    if (!pregame::showing(id)) pregame::begin(tft, *gFavs, dataFor(pg));
-    pregame::Tap t = pregame::tick(tft);
-    if (t == pregame::Tap::Settings) return DashAction::OpenSettings;
-    if (t == pregame::Tap::Other) {  // peek at the dashboard for a couple of minutes
+    const FavData& d = dataFor(pg);
+    const String id = d.game.eventId;
+    const long rem = secsUntil(d.game);
+    bool settings, peek;
+    if (rem > 0) {
+      kickoff::stop();  // e.g. it's been put back
+      if (!pregame::showing(id)) pregame::begin(tft, *gFavs, d);
+      pregame::Tap t = pregame::tick(tft);
+      settings = t == pregame::Tap::Settings, peek = t == pregame::Tap::Other;
+      if (rem <= PREPARE_SECS && t == pregame::Tap::None) kickoff::prepare(d.game);
+    } else {
+      pregame::stop();
+      if (!kickoff::showing(id)) kickoff::begin(tft, d.game);
+      kickoff::Tap t = kickoff::tick(tft, true);
+      settings = t == kickoff::Tap::Settings, peek = t == kickoff::Tap::Other;
+      if (kickoff::started()) {  // the live view takes it from here
+        int i = pg.fav < 0 ? picks::indexOf(pg.eventId) : -1;
+        if (pg.fav >= 0) data[pg.fav].game.state = "in";
+        else if (i >= 0 && picks::all()[i].loaded) picks::all()[i].game.state = "in";
+      }
+    }
+    if (settings) return DashAction::OpenSettings;
+    if (peek) {  // a look at the dashboard for a couple of minutes
       pregameSnoozed = true;
       pregameSnoozedAt = millis();
       pregame::stop();
+      kickoff::stop();
       drawAll(tft);
     }
     return DashAction::None;
   }
-  if (pregame::active()) {
+  if (pregame::active() || kickoff::active()) {
     pregame::stop();
+    kickoff::finish();
     drawAll(tft);
     return DashAction::None;
   }

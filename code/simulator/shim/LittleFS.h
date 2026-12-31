@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <sys/stat.h>
+#include <utime.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,10 +32,12 @@ class LittleFSFS {
   bool exists(const String& path);
   File open(const String& path, const char* mode = "r");
   size_t usedBytes();
-  size_t totalBytes() { return 900 * 1024; }
+  size_t totalBytes() { return 896 * 1024; }
 };
 }  // namespace fs
 extern fs::LittleFSFS LittleFS;
 // The firmware checks files with stat("/littlefs/..."): point it at the folder.
 int simStat(const char* path, struct stat* st);
+int simUtime(const char* path, const struct utimbuf* t);
 #define stat(path, st) simStat(path, st)
+#define utime(path, t) simUtime(path, t)

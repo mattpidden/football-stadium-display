@@ -15,7 +15,8 @@ class HTTPClient {
   void collectHeaders(const char* keys[], size_t n) { (void)keys; (void)n; }  // keeps them all
   String header(const char* name);
   bool begin(WiFiClient& c, const String& u) { client = &c; url = u.c_str(); return true; }
-  int GET();
+  int GET() { return sendRequest("GET"); }
+  int sendRequest(const char* method, const String& body = String());
   int getSize() { return size; }
   WiFiClient& getStream() { return *client; }
   WiFiClient* getStreamPtr() { return client; }

@@ -3,6 +3,7 @@
 #include <TFT_eSPI.h>
 #include <WiFi.h>
 
+#include "cloud.h"
 #include "console.h"
 #include "dashboard.h"
 #include "favs.h"
@@ -10,6 +11,7 @@
 #include "night.h"
 #include "busy.h"
 #include "logos.h"
+#include "memguard.h"
 #include "ota.h"
 #include "picker.h"
 #include "settings.h"
@@ -84,6 +86,7 @@ void runSelfTest() {
 void setup() {
   Serial.begin(115200);
   watchdog::begin();  // a hang restarts the board instead of freezing it
+  memguard::begin();
   ota::bootCheck();  // after an update: confirm it once it's running fine
   leds::begin();  // field white, stand dark
   pinMode(TFT_BL, OUTPUT);
@@ -145,6 +148,9 @@ void loop() {
     else dashboardResume(tft);              // just redraw what we had
   }
   if (ota::tick(tft, dashboardQuiet())) dashboardResume(tft);  // nightly update check
+  cloud::tick(tft, favs);
+  logosNightly(dashboardQuiet());
+  memguard::tick(dashboardQuiet());
   wifiui::keepAlive();
   showOffline();
   delay(5);

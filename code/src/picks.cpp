@@ -2,6 +2,10 @@
 
 #include <Preferences.h>
 
+#include "cloud.h"
+
+#include <cstddef>
+
 namespace picks {
 namespace {
 
@@ -45,8 +49,13 @@ void load() {
   Preferences p;
   if (!p.begin("picks", true)) return;
   Stored s;
-  bool ok = p.getBytesLength("list") == sizeof s && p.getBytes("list", &s, sizeof s) == sizeof s &&
-            s.version == VERSION && s.count <= MAX_PICKS;
+  memset(&s, 0, sizeof s);
+  // Up to version 7 the list had room for 6 games, so a shorter one is fine
+  // as long as every game it counts is there.
+  size_t len = p.getBytesLength("list");
+  bool ok = len >= offsetof(Stored, items) && len <= sizeof s && p.getBytes("list", &s, len) == len &&
+            s.version == VERSION && s.count <= MAX_PICKS &&
+            offsetof(Stored, items) + s.count * sizeof(StoredPick) <= len;
   p.end();
   if (!ok) return;
   for (int i = 0; i < s.count; i++) {
@@ -107,6 +116,7 @@ bool add(const Game& g, bool aboveFavs, int at) {
   at = constrain(at, 0, (int)gList.size());
   gList.insert(gList.begin() + at, e);
   save();
+  cloud::gamesChanged();
   return true;
 }
 
@@ -114,6 +124,16 @@ void remove(int i, bool byUser) {
   if (i < 0 || i >= (int)gList.size()) return;
   if (byUser) gRemoved.push_back(gList[i].eventId);
   gList.erase(gList.begin() + i);
+  save();
+  if (byUser) cloud::gamesChanged();
+}
+
+void replace(const std::vector<Entry>& list) {
+  std::vector<Entry> old;
+  old.swap(gList);
+  gList = list;
+  for (const Entry& e : old)
+    if (!contains(e.eventId)) gRemoved.push_back(e.eventId);
   save();
 }
 

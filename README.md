@@ -85,13 +85,19 @@ The interesting problems were where these meet:
 
 ## Features
 
-- **Home screen:** the next 4 games in kickoff order, with a big countdown to the first. Your favourites (up to 4: teams, the College Football Playoff or the NFL playoffs) and any games you've picked share one list, so whatever is soonest is what you see. A favourite with nothing coming up isn't shown until its next game is scheduled.
-- **Picked games:** tap **Add game** on the home screen for every NFL and college game over the next 3 days, tick up to 6, and tap Done. They count down and show live like a favourite's game. Untick one to remove it. If one clashes with another game, the display asks which to show. Each one is removed by itself once it's over.
-- **Game day:** for the last 30 minutes before the next kickoff, a countdown with marquee lights and a ticker of the preview, the betting line, ESPN's win predictor, recent form, injury reports and team news headlines.
-- **Live game mode:** takes over when a favourite or a picked game is on.
+- **Home screen:** the next 4 games in kickoff order, with a big countdown to the first. Your favourites (up to 5: teams, the College Football Playoff or the NFL playoffs) and any games you've picked share one list, so whatever is soonest is what you see. A favourite with nothing coming up isn't shown until its next game is scheduled.
+- **Picked games:** tap **Add game** on the home screen for every NFL and college game over the next 3 days, tick up to 10, and tap Done. They count down and show live like a favourite's game. Untick one to remove it. If one clashes with another game, the display asks which to show. Each one is removed by itself once it's over.
+- **Game day:** for the last 30 minutes before the next kickoff, a countdown with marquee lights and a ticker of the preview, the betting line, the moneyline and how the odds have moved, ESPN's win predictor, recent form, injury reports and team news headlines.
+- **Kickoff show:** games rarely start right on time, so when the countdown hits zero the display puts on a show until the first play.
+  - A map of the US with a pin for each team, a flight to where the game is, and a zoom in on the city.
+  - A welcome to the stadium, then the national anthem with a waving flag, the words, a flyover and a bald eagle. The stands turn red, white and blue.
+  - Cards on the stadium, the weather, each team's key players, the season so far, recent form, the prediction and the odds, until the ball is kicked.
+  - If kickoff is delayed it says so, and if the game moves to a new time the countdown comes back. Tap to skip a scene.
+- **Live game mode:** takes over at the first play of a favourite's or a picked game.
   - Shows the score, the clock, down and distance, and timeouts.
   - Explains stoppages in big text, e.g. "TIMEOUT IOWA".
   - Runs animations for touchdowns, field goals, interceptions, sacks and wins.
+- **Betting odds:** the spread and over/under from ESPN, on the home screen, in the Add game list and before kickoff. While play is stopped, at halftime and at the end, the display says who's covering the spread and how the points compare with the over/under, and calls out an upset.
 - **Field LEDs:** a yellow first-down LED and a blue line-of-scrimmage LED on each sideline, which slide as the ball moves.
   - Big plays replay the drive up the field.
   - When there's no game, the field glows dimly.
@@ -193,7 +199,7 @@ This is the only time USB is needed. After this, updates arrive over Wi-Fi.
 
 1. Pick your Wi-Fi network and type the password.
 2. Choose your time zone.
-3. Pick up to 4 favourites.
+3. Pick up to 5 favourites.
 
 Then go to **Settings → Developer settings → Field LEDs** and line the LEDs up with your field:
 
@@ -204,6 +210,7 @@ Then go to **Settings → Developer settings → Field LEDs** and line the LEDs 
 
 | Setting | What it does |
 | --- | --- |
+| Name | What this display is called, here and online. Its chip ID is next to it |
 | Change teams | Your favourite teams |
 | Add game | Tick or untick individual games over the next 3 days, even while one is on |
 | Wi-Fi network | Which network the display connects to |
@@ -214,6 +221,23 @@ Then go to **Settings → Developer settings → Field LEDs** and line the LEDs 
 | Developer settings | Touch calibration, field LED calibration, previews of every animation, clearing the logo cache, and flipping the screen 180° |
 
 All settings are kept through updates.
+
+### Looking after a display from afar
+
+Each display keeps a document in a [Firestore](https://firebase.google.com/docs/firestore) database (collection `units`), so its owner can be helped without being there. Open it in the Firebase console and edit:
+
+| Field | What to type |
+| --- | --- |
+| `name` | Up to 20 characters |
+| `teams` | A list, in order: `NFL: Chiefs`, `College: Texas A&M`, `CFP`, `NFL Playoffs` |
+| `games` | A list. `College: USC` or `NFL: BUF` adds that team's next game, or the one it's playing now. Use the short name shown with the game (`MISS`, `KC`) or the usual name (`Ole Miss`, `Chiefs`). Add `, show first` to put it ahead of the favourite teams when both are on |
+| `settings` | Time zone, TV delay (seconds), brightness, and night mode |
+
+The display looks for edits when it starts and at :00, :15, :30 and :45. It then writes back each team and game in full, and `message` says `OK` or what it couldn't understand. Changes made on the display are saved within seconds. If the same thing was changed in both places, the display's version is kept.
+
+It also reports its version, chip ID, when it was last online and its free picture space. It never sends the Wi-Fi name or password. Each display signs in by itself, and [the rules](code/tools/firestore.rules) only let it reach its own document.
+
+**Building your own?** Put your own project in [cloud_config.h](code/src/cloud_config.h) (Firestore, with anonymous sign-in turned on and those rules), or set the key to `""` to turn this off. Otherwise your display reports to mine.
 
 ## Updates
 

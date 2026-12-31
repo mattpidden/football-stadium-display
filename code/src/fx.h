@@ -43,8 +43,20 @@ void firstDown(TFT_eSPI& tft, const LiveData& d, bool home, const teams::Lore& l
 void darkSide(TFT_eSPI& tft, const LiveTeam& opponent);
 // Four fingers up for the start of the 4th quarter. lines: "A|B|C".
 void fourthQuarter(TFT_eSPI& tft, const LiveTeam& t, const char* lines);
-// "WELCOME TO <STADIUM>", teams fly in, "KICKOFF!".
+// ---- before kickoff, in this order (see kickoff.h) ----
+// A map of the US: a pin for each team's home, the flight to the game, then in
+// close on its city. About 10 s. Shows nothing if there's no memory for it.
+void roadTrip(TFT_eSPI& tft, const LiveData& d);
+// "WELCOME TO <STADIUM>", then the teams fly in. About 10 s.
+void arrive(TFT_eSPI& tft, const LiveData& d);
+// The flag waving, with the words of the national anthem. About a minute.
+void anthem(TFT_eSPI& tft);
+// The ball has been kicked: "KICKOFF!".
 // homeLore: the home team's lore (if a favourite), for its kickoff line.
+void kickoff(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore = nullptr);
+
+// arrive() and kickoff() in one, quicker: for a game we join just after it
+// has started.
 void welcome(TFT_eSPI& tft, const LiveData& d, const teams::Lore* homeLore = nullptr);
 // A favourite's defensive stop with lore: the Cougar paw ("PAWS UP!") or the
 // Texans' bulls on parade. Does nothing for teams without either.
@@ -64,6 +76,8 @@ constexpr int MARQUEE_INSET = 16;  // keep content inside this margin
 // alternate colour for very dark primaries, e.g. black or navy).
 uint16_t vivid(const LiveTeam& t);
 uint16_t vivid(uint16_t primary, uint16_t alt);
+// A very dark team colour (Baylor's green), brightened to show up on screen.
+uint16_t brighten(uint16_t c);
 // Colour similarity, roughly as the eye sees it ("redmean" weighted RGB):
 // 0 = identical, about 765 = black vs white.
 int colorDist(uint16_t a, uint16_t b);
@@ -83,6 +97,9 @@ uint16_t textOn(uint16_t bg);
 // If it doesn't fit even at 28 px, it's cut short with "..".
 void bigText(TFT_eSPI& tft, const String& s, int x, int y, int maxW, uint16_t fg,
              int shadow = 0, uint16_t shadowColor = TFT_BLACK, int largest = 0);
+// The first `chars` letters of `s`, each where it'll be once they're all there.
+void bigTyped(TFT_eSPI& tft, const String& s, int chars, int x, int y, int maxW, uint16_t fg,
+              int shadow = 0, uint16_t shadowColor = TFT_BLACK, int largest = 0);
 // True if bigText would fit `s` in maxW without cutting it short.
 bool bigTextFits(TFT_eSPI& tft, const String& s, int maxW);
 

@@ -80,7 +80,7 @@ static size_t onHeader(char* p, size_t s, size_t n, void* out) {
 
 String HTTPClient::header(const char* name) { return reply[lower(name)].c_str(); }
 
-int HTTPClient::GET() {
+int HTTPClient::sendRequest(const char* method, const String& body) {
   size = -1;
   reply.clear();
   client->stop();
@@ -95,6 +95,11 @@ int HTTPClient::GET() {
   curl_slist* h = nullptr;
   for (auto& x : headers) h = curl_slist_append(h, x.c_str());
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+  if (strcmp(method, "GET") != 0) {
+    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)body.length());
+    curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, body.c_str());
+  }
   curl_easy_setopt(c, CURLOPT_USERAGENT, agent.c_str());
   curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);

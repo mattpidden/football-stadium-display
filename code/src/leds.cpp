@@ -129,6 +129,18 @@ CRGB rgb(uint16_t c) {
   return CRGB((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
 }
 
+// Red, white and blue, one after the other as `pos` goes from 0 to 1 (then
+// round again), drifting along and rippling like a flag.
+CRGB anthemColor(float pos, uint32_t t) {
+  const CRGB C[3] = {CRGB(255, 0, 12), CRGB(200, 200, 200), CRGB(0, 30, 255)};
+  float x = pos * 3 - t / 2600.0f;
+  x -= 3 * floorf(x / 3);
+  int k = min(2, (int)x);
+  float f = x - k, edge = f < 0.8f ? 0 : (f - 0.8f) / 0.2f;  // soft edges
+  CRGB c = blend(C[k], C[(k + 1) % 3], (uint8_t)(edge * 255));
+  return c.nscale8((uint8_t)(180 + 70 * sinf(pos * 19 - t / 330.0f)));
+}
+
 // Progress 0..1 through `period` ms (1 if no period).
 float progress(uint32_t t, uint16_t period) { return period ? min(1.0f, t / (float)period) : 1; }
 
@@ -242,6 +254,9 @@ void render(const State& s, uint32_t t, bool isBase) {
       for (int i = 0; i < N; i++) scene[i] = (i * 12 / N) < banks ? a : CRGB::Black;
       break;
     }
+    case Fx::Anthem:
+      for (int i = 0; i < N; i++) scene[i] = anthemColor(i / (float)N * 2, t);
+      break;
     case Fx::Calendar: {
       // Days to go, one LED each (a whole stand = 180 days). Today's LED, the
       // next to go out, breathes. More than 180: all lit, a slow glint runs.
@@ -459,6 +474,10 @@ void renderFieldFx(const FState& e, uint32_t t) {
       fillSide(rGeo.e120, b);
       break;
     }
+    case FieldFx::Anthem:
+      for (int i = 0; i < FIELD_LEDS; i++)
+        field[i] = rMask[i] ? anthemColor(loopPos(i) * 2, t).nscale8(120) : CRGB(CRGB::Black);
+      break;
     case FieldFx::Blink: {
       CRGB c = (t / max<uint16_t>(e.period, 1)) % 2 ? b : a;
       for (int i = 0; i < FIELD_LEDS; i++) field[i] = rMask[i] ? c : CRGB::Black;

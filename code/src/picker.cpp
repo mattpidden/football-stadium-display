@@ -9,7 +9,17 @@
 
 namespace {
 
-std::vector<TeamGroup> nflDivisions;  // fetched once per boot
+// Fetched once per visit to the team screens, and let go afterwards (they'd
+// take up to ~10 KB).
+std::vector<TeamGroup> nflDivisions;
+std::vector<std::vector<TeamEntry>> confTeams;
+struct TeamLists {
+  TeamLists() { confTeams.resize(FBS_CONFERENCE_COUNT); }
+  ~TeamLists() {
+    std::vector<TeamGroup>().swap(nflDivisions);
+    std::vector<std::vector<TeamEntry>>().swap(confTeams);
+  }
+};
 
 const Rect bNfl{12, 92, 222, 86};
 const Rect bCollege{246, 92, 222, 86};
@@ -44,7 +54,7 @@ void drawMenu(TFT_eSPI& tft, const Favs& favs, bool allowBack, bool wizard = tru
 
   String sub;
   if (favs.count == 0) {
-    sub = "Follow up to 4. The next game gets the big card.";
+    sub = "Follow up to " + String(MAX_FAVS) + ". The next game gets the big card.";
   } else {
     sub = "So far: ";
     for (int i = 0; i < favs.count; i++) {
@@ -188,7 +198,6 @@ bool pickCollege(TFT_eSPI& tft, Favs& favs) {
       }
     }
     const Conference& conf = FBS_CONFERENCES[chosen];
-    static std::vector<std::vector<TeamEntry>> confTeams(FBS_CONFERENCE_COUNT);  // each loads once
     std::vector<TeamEntry>& teams = confTeams[chosen];
     if (teams.empty()) {
       showLoading(tft, String("Recruiting the ") + conf.name, "Loading teams");
@@ -261,7 +270,7 @@ void drawYourTeams(TFT_eSPI& tft, const Favs& favs) {
   if (favs.count < MAX_FAVS) {
     drawButton(tft, bAdd, "+  Add a team", col::panelHi, col::text, 4);
   } else {
-    drawCentered(tft, "5 of 5. Remove one to add another.", 296, 2, col::muted, col::bg);
+    drawCentered(tft, String(favs.count) + " of " + String(MAX_FAVS) + ". Remove one to add another.", 296, 2, col::muted, col::bg);
   }
 }
 
@@ -303,6 +312,7 @@ void runYourTeams(TFT_eSPI& tft, Favs& favs) {
 }  // namespace
 
 void runFavouritePicker(TFT_eSPI& tft, Favs& favs, bool allowBack) {
+  TeamLists loaded;
   // From Settings, with teams already chosen: edit the list.
   if (allowBack && favs.count > 0) {
     runYourTeams(tft, favs);

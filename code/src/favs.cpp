@@ -4,9 +4,10 @@
 
 namespace {
 constexpr uint8_t FAVS_VERSION = 1;  // bump if the Fav layout changes
-// Saved with room for 5 (the old maximum), so settings from before the limit
-// became 4 still load; a 5th favourite is dropped.
+// Room in the saved list. Every version so far has saved 5 slots: changing this
+// would lose the favourites people already have.
 constexpr int STORED_SLOTS = 5;
+static_assert(MAX_FAVS <= STORED_SLOTS, "favourites wouldn't fit in the saved list");
 struct Stored {
   uint8_t version;
   uint8_t count;

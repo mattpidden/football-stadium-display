@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "favs.h"
+#include "odds.h"
 
 // ---- team lists for the picker ----
 struct TeamEntry {
@@ -19,6 +20,12 @@ struct Conference {
 };
 extern const Conference FBS_CONFERENCES[];
 extern const int FBS_CONFERENCE_COUNT;
+
+// Finds a team from what somebody typed: "Chiefs", "Kansas City", "KC",
+// "Texas A&M". `nfl`: 1 = NFL only, 0 = college only, -1 = either (then says
+// which it was). False if ESPN couldn't be reached. `problem` is "" if it was
+// found, otherwise why not, in plain words.
+bool findTeam(const String& typed, int& nfl, TeamEntry& out, String& problem);
 
 bool fetchNflDivisions(std::vector<TeamGroup>& out);                // ~160 KB streamed
 bool fetchConferenceTeams(int confId, std::vector<TeamEntry>& out);  // ~300 KB streamed
@@ -41,6 +48,7 @@ struct Game {
   String label;            // "Week 15", "CFP Quarterfinal - Rose Bowl", ...
   String tv, venue;
   bool neutral = false;
+  Odds odds;               // before kickoff only
   Side home, away;
 };
 
@@ -52,6 +60,7 @@ struct FavData {
   String record;           // e.g. "9-4"
   String message;          // shown when there's no game
   uint32_t nextFetchMs = 0;
+  bool oddsDue = false;    // a team's game was fetched without its odds: ask again soon
 };
 
 bool fetchFavData(const Fav& fav, FavData& out);
@@ -99,6 +108,7 @@ struct LiveData {
   String detail, clock;   // "10:54 - 1st", "10:54"
   int period = 0;
   String label, tv, venue, city, region;
+  bool indoor = false;
   LiveTeam home, away;
 
   // Situation (only present while the game is live)
@@ -113,13 +123,46 @@ struct LiveData {
 
   Leader leaders[3];
   int leaderCount = 0;
+
+  Odds odds;  // the line at kickoff (not from fetchLive: the live view adds it)
 };
 
 struct StatLine {
   String label, away, home;
 };
 
+// The betting line on any game, before, during (the line at kickoff) or after
+// (ESPN's core API, ~10 KB). True if ESPN answered, even with no odds.
+bool fetchOdds(const String& league, const String& eventId, Odds& out);
+
 bool fetchLive(const String& league, const String& eventId, LiveData& out);
+
+// ---- while we wait for kickoff ----
+struct Player {
+  String name, position, photo;
+  String stats;  // up to two lines, split by a bar: "3,078 YDS|28 TD"
+};
+struct TeamForm {
+  std::vector<Player> players;  // passing, rushing and receiving leaders, then sacks
+  float points = -1, allowed = -1, yards = -1, yardsAllowed = -1;  // per game, -1 = unknown
+  struct Result {
+    String opponent, score;
+    char result;  // 'W', 'L' or 'T'
+  };
+  std::vector<Result> last;  // the last few games, oldest first
+};
+struct GameFacts {
+  bool ok = false;
+  int temp = -999, gust = 0, rain = 0;  // F, mph, % (-999 = no forecast)
+  int sky = 0;                          // AccuWeather's icon number, 0 = unknown
+  int grass = -1;                       // 1 grass, 0 turf, -1 unknown
+  float homeWin = -1;                   // ESPN's predictor, 0-100 (-1 = none)
+  Odds odds;
+  TeamForm home, away;
+};
+// From /summary (~150 KB streamed, filtered).
+bool fetchGameFacts(const LiveData& d, GameFacts& out);
+
 // First-half / full-game team stats from /summary (big, so only fetched at
 // halftime and full time; everything but a few team stats is discarded).
 bool fetchTeamStats(const LiveData& d, std::vector<StatLine>& out);

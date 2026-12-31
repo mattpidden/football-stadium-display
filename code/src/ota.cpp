@@ -32,6 +32,9 @@ bool trial = false;  // running a new version that isn't confirmed yet
 bool ready = false, espnOk = false, githubOk = false;
 uint32_t nextGithubTry = 0;
 constexpr uint32_t GITHUB_RETRY_MS = 10 * 60000;
+// And it has to have run this long, so that everything has had a go (the first
+// Firestore check is 15 s in). A crash before then brings the old version back.
+constexpr uint32_t PROVE_MS = 3 * 60000;
 // Update timing: check GitHub once a day (any time: a check is invisible),
 // then install at the first quiet moment overnight. If the nights aren't
 // quiet (e.g. outside the US, where games are on at night), install at the
@@ -89,8 +92,10 @@ void bootCheck() {
   if (trial) Serial.println("[ota] new version on trial: confirming once ESPN and GitHub both work");
 }
 
+bool onTrial() { return trial; }
+
 static void confirmIfProven() {
-  if (!trial || !ready || !espnOk || !githubOk) return;
+  if (!trial || !ready || !espnOk || !githubOk || millis() < PROVE_MS) return;
   if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
     Serial.printf("[ota] version %d confirmed\n", FW_VERSION);
   trial = false;
@@ -304,6 +309,7 @@ bool install(TFT_eSPI& tft, const Release& r, String& error) {
 bool tick(TFT_eSPI& tft, bool quiet) {
   if (WiFi.status() != WL_CONNECTED) return false;
   uint32_t ms = millis();
+  confirmIfProven();
   if (trial && ready && !githubOk && (int32_t)(ms - nextGithubTry) >= 0) {
     nextGithubTry = ms + GITHUB_RETRY_MS;  // until GitHub answers
     latest();

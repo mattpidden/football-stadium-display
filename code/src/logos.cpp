@@ -4,11 +4,14 @@
 #include <PNGdec.h>
 
 #include <sys/stat.h>
+#include <utime.h>
 
+#include <algorithm>
 #include <new>
 #include <vector>
 
 #include "net.h"
+#include "time_util.h"
 #include "ui.h"
 
 namespace {
@@ -43,6 +46,79 @@ bool cached(const String& path) {
   return stat((String("/littlefs") + path).c_str(), &st) == 0;
 }
 
+// A file's date says when its picture was last used, to within TOUCH_SECS (so
+// that using one seldom means writing to flash).
+constexpr long TOUCH_SECS = 6 * 3600;
+
+// Like cached(), for a picture that's about to be used.
+bool cachedForUse(const String& path) {
+  String full = "/littlefs" + path;
+  struct stat st;
+  if (stat(full.c_str(), &st) != 0) return false;
+  time_t now = time(nullptr);
+  if (timeIsSet() && labs((long)(now - st.st_mtime)) > TOUCH_SECS) {
+    struct utimbuf t;
+    t.actime = t.modtime = now;
+    utime(full.c_str(), &t);
+  }
+  return true;
+}
+
+void noteFailure(const String& path) {
+  if (failed.size() >= 32) failed.erase(failed.begin());  // the oldest
+  failed.push_back({path, millis()});
+}
+
+constexpr size_t MIN_FREE = 64 * 1024;       // always kept free
+constexpr size_t MAKE_FREE = 100 * 1024;     // when it runs low, clear this much
+constexpr size_t NIGHTLY_FREE = 200 * 1024;  // a game's logos and player photos fit
+constexpr long NIGHTLY_KEEP_SECS = 2 * 86400L;  // overnight, never touch what's in use
+constexpr long STALE_SECS = 30 * 86400L;        // nobody has looked at it for a month
+constexpr int NIGHT_FROM = 1, NIGHT_TO = 6;     // local hours
+int tidiedOn = -1;                              // day of the year
+
+size_t freeBytes() {
+  size_t total = LittleFS.totalBytes(), used = LittleFS.usedBytes();
+  return total > used ? total - used : 0;
+}
+
+// Deletes the pictures that haven't been used for longest until `want` bytes
+// are free. Overnight it spares those used lately, and also deletes stale ones
+// and halves of downloads cut off by a power cut.
+void tidy(size_t want, bool nightly) {
+  struct Pic {
+    String path;
+    time_t used;
+    size_t size;
+  };
+  std::vector<Pic> pics;
+  fs::File dir = LittleFS.open(DIR);
+  for (fs::File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+    Pic p;
+    p.path = String(DIR) + "/" + f.name();
+    struct stat st;
+    if (stat(("/littlefs" + p.path).c_str(), &st) != 0) continue;
+    p.used = p.path.endsWith(".tmp") ? 0 : st.st_mtime;
+    p.size = ((size_t)st.st_size + 4095) / 4096 * 4096;  // files fill whole blocks
+    pics.push_back(p);
+  }
+  dir.close();
+  std::sort(pics.begin(), pics.end(), [](const Pic& a, const Pic& b) { return a.used < b.used; });
+
+  const time_t now = time(nullptr);
+  size_t space = freeBytes();
+  int gone = 0;
+  for (const Pic& p : pics) {
+    const bool leftover = nightly && (p.used == 0 || now - p.used > STALE_SECS);
+    if (!leftover && (space >= want || (nightly && now - p.used < NIGHTLY_KEEP_SECS))) break;
+    if (!LittleFS.remove(p.path)) continue;
+    space += p.size;
+    gone++;
+  }
+  Serial.printf("[logos] %s: removed %d of %u pictures, %u KB free\n", nightly ? "nightly tidy" : "making room",
+                gone, (unsigned)pics.size(), (unsigned)(freeBytes() / 1024));
+}
+
 String cachePath(const String& href, int size, bool onBg) {
   uint32_t h = 5381;
   for (size_t i = 0; i < href.length(); i++) h = (h * 33) ^ (uint8_t)href[i];
@@ -58,7 +134,9 @@ String resizerUrl(const String& href, int size, bool dark) {
   if (p < 0) return "";
   String path = href.substring(p);
   if (dark) path.replace("/500/", "/500-dark/");  // variant made for dark backgrounds
-  return "https://a.espncdn.com/combiner/i?img=" + path + "&w=" + size + "&h=" + size;
+  String url = "https://a.espncdn.com/combiner/i?img=" + path + "&w=" + size + "&h=" + size;
+  if (path.startsWith("/i/headshots/")) url += "&scale=crop";  // player photos aren't square
+  return url;
 }
 
 struct DecodeCtx {
@@ -84,6 +162,8 @@ void logosBegin() {
                 fsOk ? (unsigned)(LittleFS.totalBytes() / 1024) : 0);
 }
 
+int logosFreeKb() { return fsOk ? freeBytes() / 1024 : 0; }
+
 void clearLogoCache() {
   if (!fsOk) return;
   fs::File dir = LittleFS.open(DIR);
@@ -96,12 +176,31 @@ void clearLogoCache() {
   failed.clear();
 }
 
+void logosNightly(bool quiet) {
+  static uint32_t checkedAt = 0;
+  if (!fsOk || !quiet || millis() - checkedAt < 60000) return;
+  checkedAt = millis();
+  if (!timeIsSet()) return;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  if (lt.tm_hour < NIGHT_FROM || lt.tm_hour >= NIGHT_TO || lt.tm_yday == tidiedOn) return;
+  tidiedOn = lt.tm_yday;
+  tidy(NIGHTLY_FREE, true);
+}
+
+void dropLogo(const String& href, int size) {
+  if (!fsOk || href.isEmpty()) return;
+  String path = cachePath(href, size, false);
+  if (cached(path)) LittleFS.remove(path);
+}
+
 bool ensureLogo(const String& href, int size, bool onBg) {
   if (!fsOk || href.isEmpty() || size > MAX_SIZE) return false;
   String path = cachePath(href, size, onBg);
-  if (cached(path)) return true;
+  if (cachedForUse(path)) return true;
   if (recentlyFailed(path)) return false;
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < 64 * 1024) clearLogoCache();
+  if (freeBytes() < MIN_FREE) tidy(MAKE_FREE, false);
 
   size_t len = 0;
   int code = 0;
@@ -109,7 +208,7 @@ bool ensureLogo(const String& href, int size, bool onBg) {
   if (!data && code == 404) data = fetchBytes(resizerUrl(href, size, false), len, 32768, code);
   if (!data) {
     Serial.printf("[logos] download failed (%d): %s\n", code, href.c_str());
-    if (failed.size() < 32) failed.push_back({path, millis()});
+    noteFailure(path);
     return false;
   }
 
@@ -136,7 +235,7 @@ bool ensureLogo(const String& href, int size, bool onBg) {
   free(data);
   Serial.printf("[logos] %s %dpx (%u B png) %s\n", href.c_str(), size, (unsigned)len,
                 ok ? "cached" : "FAILED");
-  if (!ok && failed.size() < 32) failed.push_back({path, millis()});
+  if (!ok) noteFailure(path);
   return ok;
 }
 
@@ -145,7 +244,7 @@ void drawLogo(TFT_eSPI& tft, const String& href, int x, int y, int size,
   fs::File f;
   if (fsOk && !href.isEmpty()) {
     String path = cachePath(href, size, onBg);
-    if (cached(path)) f = LittleFS.open(path, "r");
+    if (cachedForUse(path)) f = LittleFS.open(path, "r");
   }
   if (!f) {
     tft.fillRoundRect(x, y, size, size, size / 5, col::panelHi);

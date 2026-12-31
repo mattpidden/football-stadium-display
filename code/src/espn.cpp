@@ -41,6 +41,39 @@ void teamFieldsFilter(JsonObject t) {
   t["shortDisplayName"] = true;
 }
 
+// ESPN words the odds one way in /scoreboard and /summary and another in the
+// core API. Both are read here.
+void oddsFilter(JsonObject o) {
+  o["details"] = true;
+  o["overUnder"] = true;
+  o["spread"] = true;
+  for (const char* side : {"home", "away"}) o["moneyline"][side]["close"]["odds"] = true;
+  o["pointSpread"]["home"]["open"]["line"] = true;
+  o["total"]["over"]["open"]["line"] = true;
+}
+
+int moneylineOf(JsonVariantConst v) {
+  if (v.is<float>()) return (int)v.as<float>();
+  const char* s = v | "";
+  return strcmp(s, "EVEN") == 0 ? 100 : atoi(s);  // "+148"; "OFF" counts as none
+}
+
+void parseOdds(JsonVariantConst o, Odds& out) {
+  out = Odds();
+  if (!o["spread"].isNull()) out.line = o["details"] | "";
+  out.homeSpread = o["spread"] | 0.0f;
+  out.total = o["overUnder"] | 0.0f;
+  JsonVariantConst ml = o["moneyline"], h = o["homeTeamOdds"], a = o["awayTeamOdds"];
+  out.homeMl = moneylineOf(h["moneyLine"].isNull() ? ml["home"]["close"]["odds"] : h["moneyLine"]);
+  out.awayMl = moneylineOf(a["moneyLine"].isNull() ? ml["away"]["close"]["odds"] : a["moneyLine"]);
+  const char* os = o["pointSpread"]["home"]["open"]["line"] | (h["open"]["pointSpread"]["american"] | "");
+  const char* ot = o["total"]["over"]["open"]["line"] | (o["open"]["total"]["american"] | "");
+  if (*ot == 'o') ot++;  // "o42.5"
+  out.opened = *os;
+  out.openSpread = atof(os);
+  out.openTotal = atof(ot);
+}
+
 // Fields we keep from one event (same shape in /teams/{id} and /scoreboard).
 void eventFilter(JsonObject ev) {
   ev["id"] = true;
@@ -55,6 +88,7 @@ void eventFilter(JsonObject ev) {
   c["status"]["type"]["state"] = true;
   c["status"]["type"]["shortDetail"] = true;
   c["notes"][0]["headline"] = true;
+  oddsFilter(c["odds"][0].to<JsonObject>());  // /scoreboard, until kickoff
   JsonObject cp = c["competitors"][0].to<JsonObject>();
   cp["homeAway"] = true;
   cp["score"] = true;
@@ -98,6 +132,8 @@ void parseEvent(JsonVariantConst ev, Game& g) {
   g.venue = c["venue"]["fullName"] | "";
   g.state = c["status"]["type"]["state"] | "pre";
   g.detail = c["status"]["type"]["shortDetail"] | "";
+
+  parseOdds(c["odds"][0], g.odds);
 
   JsonVariantConst b = c["broadcasts"][0];
   if (b["media"]["shortName"].is<const char*>()) g.tv = b["media"]["shortName"].as<const char*>();
@@ -219,6 +255,106 @@ bool fetchPlayoffs(const Fav& fav, FavData& out) {
 
 }  // namespace
 
+namespace {
+// "Texas A&M" -> "texasam"
+String squash(const String& s) {
+  String r;
+  for (size_t i = 0; i < s.length(); i++)
+    if (isalnum((unsigned char)s[i])) r += (char)tolower((unsigned char)s[i]);
+  return r;
+}
+
+String urlEncode(const String& s) {
+  String r;
+  for (size_t i = 0; i < s.length(); i++) {
+    char b[4];
+    snprintf(b, sizeof b, "%%%02X", (unsigned char)s[i]);
+    r += isalnum((unsigned char)s[i]) ? String(s[i]) : String(b);
+  }
+  return r;
+}
+
+// A team by ESPN's id or abbreviation. out.id stays "" if there isn't one.
+bool fetchTeamEntry(bool nfl, const String& key, TeamEntry& out) {
+  JsonDocument filter, doc;
+  teamFieldsFilter(filter["team"].to<JsonObject>());
+  if (!fetchJson(String(SITE) + (nfl ? "nfl" : "college-football") + "/teams/" + key, doc, filter)) return false;
+  out.id = doc["team"]["id"] | "";
+  out.abbr = doc["team"]["abbreviation"] | "";
+  out.name = doc["team"]["shortDisplayName"] | "";
+  return true;
+}
+}  // namespace
+
+bool findTeam(const String& typed, int& nfl, TeamEntry& out, String& problem) {
+  out = TeamEntry();
+  problem = "";
+  const String want = squash(typed);
+  // Two short names that ESPN shows with a game but can't look up.
+  if (nfl != 1) {
+    const char* known = want == "buff" ? "2084" : want == "afa" ? "2005" : nullptr;
+    if (known) {
+      nfl = 0;
+      return fetchTeamEntry(false, known, out) && out.id.length();
+    }
+  }
+  String q = typed;  // the search finds "TA&M" and "Texas A", but not "Texas A&M"
+  int amp = q.indexOf('&');
+  if (amp > 0 && q.indexOf(' ') >= 0) q = q.substring(0, amp);
+  q.trim();
+
+  JsonDocument filter, doc;
+  JsonObject f = filter["items"][0].to<JsonObject>();
+  for (const char* k : {"id", "league", "displayName", "location", "name", "abbreviation"}) f[k] = true;
+  String url = "https://site.web.api.espn.com/apis/common/v3/search?type=team&sport=football&limit=20&query=" +
+               urlEncode(q);
+  if (nfl >= 0) url += nfl ? "&league=nfl" : "&league=college-football";
+  if (want.isEmpty()) {
+    problem = "Couldn't read \"" + typed + "\"";
+    return true;
+  }
+  if (!fetchJson(url, doc, filter)) return false;
+
+  // The best kind of match that fits a team; two teams that fit equally well
+  // are for the person to choose between.
+  JsonArrayConst items = doc["items"];
+  String id;
+  int found = 0;
+  bool isNfl = false, sawNfl = false, sawCollege = false;
+  for (int tier = 0; tier < 4 && found == 0; tier++) {
+    for (JsonVariantConst t : items) {
+      String league = t["league"] | "";
+      if (league != "nfl" && league != "college-football") continue;
+      if (nfl >= 0 && (league == "nfl") != (nfl == 1)) continue;
+      bool hit = tier == 0   ? squash(t["location"] | "") == want || squash(t["displayName"] | "") == want
+                 : tier == 1 ? squash(t["name"] | "") == want
+                 : tier == 2 ? squash(t["abbreviation"] | "") == want
+                             : items.size() == 1;  // e.g. "Florida St"
+      if (!hit) continue;
+      found++;
+      id = t["id"] | "";
+      isNfl = league == "nfl";
+      (isNfl ? sawNfl : sawCollege) = true;
+    }
+  }
+  if (found > 1) {
+    problem = sawNfl && sawCollege ? "\"" + typed + "\" could be NFL or college: write \"NFL: " + typed +
+                                         "\" or \"College: " + typed + "\""
+                                   : "More than one team is called \"" + typed + "\": write the full name";
+    return true;
+  }
+  if (found == 0) {
+    if (nfl >= 0 && want.length() <= 5) {  // an abbreviation the search doesn't know
+      if (!fetchTeamEntry(nfl == 1, want, out)) return false;
+      if (out.id.length()) return true;
+    }
+    problem = "Couldn't find \"" + typed + "\"";
+    return true;
+  }
+  nfl = isNfl;
+  return fetchTeamEntry(isNfl, id, out) && out.id.length();
+}
+
 bool fetchNflDivisions(std::vector<TeamGroup>& out) {
   JsonDocument filter;
   JsonObject div = filter["children"][0]["children"][0].to<JsonObject>();
@@ -268,9 +404,21 @@ bool fetchConferenceTeams(int confId, std::vector<TeamEntry>& out) {
 }
 
 bool fetchFavData(const Fav& fav, FavData& out) {
-  bool ok = (fav.kind == FavKind::NflTeam || fav.kind == FavKind::CfbTeam)
-                ? fetchTeam(fav, out)
-                : fetchPlayoffs(fav, out);
+  const bool team = fav.kind == FavKind::NflTeam || fav.kind == FavKind::CfbTeam;
+  const String before = out.game.eventId;
+  const Odds had = out.game.odds;
+  bool ok = team ? fetchTeam(fav, out) : fetchPlayoffs(fav, out);
+  out.oddsDue = false;
+  Game& g = out.game;
+  if (ok && team && g.valid && g.state == "pre" && g.start - time(nullptr) < 10 * 86400L) {
+    // ESPN's team pages have no odds. They're a request of their own, so the
+    // first look at a game goes without, to get it on screen sooner.
+    if (g.eventId != before) out.oddsDue = true;
+    else {
+      g.odds = had;  // kept if ESPN doesn't answer
+      fetchOdds(g.league, g.eventId, g.odds);
+    }
+  }
   if (ok) out.loaded = true;
   return ok;
 }
@@ -336,8 +484,7 @@ bool fetchGameNews(const Game& g, std::vector<NewsItem>& out) {
   out.clear();
   JsonDocument filter;
   filter["article"]["headline"] = true;
-  filter["pickcenter"][0]["details"] = true;
-  filter["pickcenter"][0]["overUnder"] = true;
+  oddsFilter(filter["pickcenter"][0].to<JsonObject>());
   filter["predictor"]["homeTeam"]["gameProjection"] = true;
   filter["predictor"]["awayTeam"]["gameProjection"] = true;
   JsonObject inj = filter["injuries"][0].to<JsonObject>();
@@ -356,14 +503,14 @@ bool fetchGameNews(const Game& g, std::vector<NewsItem>& out) {
     String preview = doc["article"]["headline"] | "";
     if (preview.length()) out.push_back({"GAME PREVIEW", preview});
 
-    JsonVariantConst pc = doc["pickcenter"][0];
-    String line = pc["details"] | "";
-    float ou = pc["overUnder"] | 0.0f;
-    if (line.length() || ou > 0) {
-      String t = line;
-      if (ou > 0) t += (t.length() ? ", over/under " : "Over/under ") + String(ou, ou == (int)ou ? 0 : 1);
-      out.push_back({"THE LINE", t});
-    }
+    Odds o;
+    parseOdds(doc["pickcenter"][0], o);
+    if (o.any()) out.push_back({"THE LINE", odds::summary(o)});
+    String moved = odds::movement(o, g.away.abbr, g.home.abbr);
+    if (moved.length()) out.push_back({"LINE MOVEMENT", moved});
+    if (o.homeMl && o.awayMl)
+      out.push_back({"MONEYLINE", g.away.abbr + " " + odds::moneyline(o.awayMl) + "     " + g.home.abbr + " " +
+                                      odds::moneyline(o.homeMl)});
 
     float hp = atof(doc["predictor"]["homeTeam"]["gameProjection"] | "0");
     float ap = atof(doc["predictor"]["awayTeam"]["gameProjection"] | "0");
@@ -438,6 +585,8 @@ bool fetchDayGames(const String& league, const String& yyyymmdd, std::vector<Gam
   c["status"]["type"]["state"] = true;
   c["status"]["type"]["shortDetail"] = true;
   c["notes"][0]["headline"] = true;
+  c["odds"][0]["details"] = true;
+  c["odds"][0]["spread"] = true;
   JsonObject cp = c["competitors"][0].to<JsonObject>();
   cp["homeAway"] = true;
   cp["score"] = true;
@@ -469,6 +618,7 @@ bool fetchLive(const String& league, const String& eventId, LiveData& d) {
   c["venue"]["fullName"] = true;
   c["venue"]["address"]["city"] = true;
   c["venue"]["address"]["state"] = true;
+  c["venue"]["indoor"] = true;
   c["broadcasts"][0]["names"] = true;
   c["notes"][0]["headline"] = true;
   JsonObject st = c["status"].to<JsonObject>();
@@ -525,6 +675,7 @@ bool fetchLive(const String& league, const String& eventId, LiveData& d) {
   d.venue = comp["venue"]["fullName"] | "";
   d.city = comp["venue"]["address"]["city"] | "";
   d.region = comp["venue"]["address"]["state"] | "";
+  d.indoor = comp["venue"]["indoor"] | false;
 
   for (JsonVariantConst x : comp["competitors"].as<JsonArrayConst>()) {
     LiveTeam& lt = strcmp(x["homeAway"] | "", "home") == 0 ? d.home : d.away;
@@ -583,6 +734,117 @@ bool fetchLive(const String& league, const String& eventId, LiveData& d) {
   return true;
 }
 
+bool fetchGameFacts(const LiveData& d, GameFacts& out) {
+  JsonDocument filter;
+  JsonObject w = filter["gameInfo"]["weather"].to<JsonObject>();
+  for (const char* k : {"temperature", "gust", "precipitation", "conditionId"}) w[k] = true;
+  filter["gameInfo"]["venue"]["grass"] = true;
+  filter["predictor"]["homeTeam"]["gameProjection"] = true;
+  oddsFilter(filter["pickcenter"][0].to<JsonObject>());
+  JsonObject lt = filter["leaders"][0].to<JsonObject>();
+  lt["team"]["id"] = true;
+  JsonObject lc = lt["leaders"][0].to<JsonObject>();
+  lc["name"] = true;
+  JsonObject lp = lc["leaders"][0].to<JsonObject>();
+  lp["displayValue"] = true;
+  lp["athlete"]["shortName"] = true;
+  lp["athlete"]["position"]["abbreviation"] = true;
+  lp["athlete"]["headshot"]["href"] = true;
+  JsonObject bt = filter["boxscore"]["teams"][0].to<JsonObject>();
+  bt["team"]["id"] = true;
+  bt["statistics"][0]["name"] = true;
+  bt["statistics"][0]["displayValue"] = true;
+  JsonObject l5 = filter["lastFiveGames"][0].to<JsonObject>();
+  l5["team"]["id"] = true;
+  l5["events"][0]["gameResult"] = true;
+  l5["events"][0]["gameDate"] = true;
+  l5["events"][0]["score"] = true;
+  l5["events"][0]["opponent"]["abbreviation"] = true;
+
+  out = GameFacts();
+  JsonDocument doc;
+  if (!fetchJson(String(SITE) + d.league + "/summary?event=" + d.eventId, doc, filter)) return false;
+  out.ok = true;
+  auto formOf = [&](JsonVariantConst id) -> TeamForm* {
+    String s = id | "";
+    return s == d.home.id ? &out.home : s == d.away.id ? &out.away : nullptr;
+  };
+
+  JsonVariantConst we = doc["gameInfo"]["weather"];
+  out.temp = we["temperature"] | -999;
+  out.gust = we["gust"] | 0;
+  out.rain = we["precipitation"] | 0;
+  out.sky = String(we["conditionId"] | "0").toInt();
+  JsonVariantConst gr = doc["gameInfo"]["venue"]["grass"];
+  if (gr.is<bool>()) out.grass = gr.as<bool>();
+  const char* hp = doc["predictor"]["homeTeam"]["gameProjection"] | "";
+  if (*hp) out.homeWin = atof(hp);
+  parseOdds(doc["pickcenter"][0], out.odds);
+
+  for (JsonVariantConst t : doc["leaders"].as<JsonArrayConst>()) {
+    TeamForm* f = formOf(t["team"]["id"]);
+    if (!f) continue;
+    for (const char* want : {"passingYards", "rushingYards", "receivingYards", "sacks"}) {
+      for (JsonVariantConst l : t["leaders"].as<JsonArrayConst>()) {
+        if (strcmp(l["name"] | "", want) != 0) continue;
+        JsonVariantConst top = l["leaders"][0];
+        Player p;
+        p.name = top["athlete"]["shortName"] | "";
+        if (p.name.isEmpty()) continue;
+        p.position = top["athlete"]["position"]["abbreviation"] | "";
+        p.photo = top["athlete"]["headshot"]["href"] | "";
+        // "228/357, 3,078 YDS, 28 TD, 6 INT": just the yards and touchdowns.
+        String v = top["displayValue"] | "";
+        if (!strcmp(want, "sacks")) p.stats = v + (v == "1" ? " SACK" : " SACKS");
+        for (int from = 0; from < (int)v.length() && strcmp(want, "sacks");) {
+          int to = v.indexOf(", ", from);
+          if (to < 0) to = v.length();
+          String part = v.substring(from, to);
+          if (part.endsWith(" YDS") || part.endsWith(" TD")) p.stats += (p.stats.length() ? "|" : "") + part;
+          from = to + 2;
+        }
+        bool twice = false;  // e.g. a quarterback who also leads the rushing
+        for (const Player& o : f->players) twice |= o.name == p.name;
+        if (!twice) f->players.push_back(p);
+      }
+    }
+  }
+  for (JsonVariantConst t : doc["boxscore"]["teams"].as<JsonArrayConst>()) {
+    TeamForm* f = formOf(t["team"]["id"]);
+    if (!f) continue;
+    for (JsonVariantConst x : t["statistics"].as<JsonArrayConst>()) {
+      String n = x["name"] | "";
+      float v = atof(x["displayValue"] | "-1");
+      if (n == "totalPointsPerGame") f->points = v;
+      else if (n == "totalPointsPerGameAllowed") f->allowed = v;
+      else if (n == "yardsPerGame") f->yards = v;
+      else if (n == "yardsPerGameAllowed") f->yardsAllowed = v;
+    }
+  }
+  for (JsonVariantConst t : doc["lastFiveGames"].as<JsonArrayConst>()) {
+    TeamForm* f = formOf(t["team"]["id"]);
+    if (!f) continue;
+    std::vector<std::pair<String, TeamForm::Result>> games;
+    for (JsonVariantConst e : t["events"].as<JsonArrayConst>()) {
+      TeamForm::Result r;
+      r.result = (e["gameResult"] | "")[0];
+      if (!r.result) continue;
+      r.opponent = e["opponent"]["abbreviation"] | "";
+      r.score = e["score"] | "";
+      games.push_back({String(e["gameDate"] | ""), r});
+    }
+    std::sort(games.begin(), games.end(),
+              [](const std::pair<String, TeamForm::Result>& a, const std::pair<String, TeamForm::Result>& b) {
+                return a.first < b.first;
+              });
+    for (auto& g : games) f->last.push_back(g.second);
+  }
+  Serial.printf("[facts] %s: %d F, sky %d, players %d/%d, last %d/%d\n", d.eventId.c_str(), out.temp, out.sky,
+                (int)out.away.players.size(), (int)out.home.players.size(), (int)out.away.last.size(),
+                (int)out.home.last.size());
+  return true;
+}
+
 bool fetchTeamStats(const LiveData& d, std::vector<StatLine>& out) {
   static const struct {
     const char* key;
@@ -636,6 +898,26 @@ bool fetchPlayTiming(const String& league, const String& eventId, const String& 
   out.clockSecs = (int)(doc["clock"]["value"] | -1.0f);
   out.period = doc["period"]["number"] | 0;
   return out.wallclock > 0 && out.clockSecs >= 0;
+}
+
+bool fetchOdds(const String& league, const String& eventId, Odds& out) {
+  JsonDocument filter;
+  JsonObject it = filter["items"][0].to<JsonObject>();
+  it["provider"]["name"] = true;
+  for (const char* k : {"details", "overUnder", "spread"}) it[k] = true;
+  for (const char* k : {"homeTeamOdds", "awayTeamOdds"}) it[k]["moneyLine"] = true;
+  it["homeTeamOdds"]["open"]["pointSpread"]["american"] = true;
+  it["open"]["total"]["american"] = true;
+  JsonDocument doc;
+  if (!fetchJson("https://sports.core.api.espn.com/v2/sports/football/leagues/" + league + "/events/" + eventId +
+                     "/competitions/" + eventId + "/odds", doc, filter))
+    return false;
+  for (JsonVariantConst o : doc["items"].as<JsonArrayConst>()) {
+    if (strstr(o["provider"]["name"] | "", "Live")) continue;  // in-play odds, which jump about
+    parseOdds(o, out);
+    if (out.any()) break;
+  }
+  return true;
 }
 
 bool fetchTimeoutPlays(const String& league, const String& eventId, std::vector<TimeoutPlay>& out) {

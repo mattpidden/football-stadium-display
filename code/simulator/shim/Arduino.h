@@ -89,9 +89,17 @@ class HardwareSerial : public Stream {
 extern HardwareSerial Serial;
 
 class EspClass {
+  // To try out running low on memory: SIM_HEAP_KB=60 make run
+  static uint32_t simHeap(uint32_t normal) {
+    const char* kb = getenv("SIM_HEAP_KB");
+    return kb ? min(normal, (uint32_t)atoi(kb) * 1024) : normal;
+  }
+
  public:
-  uint32_t getFreeHeap() { return 180000; }
-  uint32_t getMaxAllocHeap() { return 100000; }
+  uint32_t getFreeHeap() { return simHeap(180000); }
+  uint32_t getMinFreeHeap() { return getFreeHeap(); }
+  uint32_t getMaxAllocHeap() { return simHeap(100000); }
+  uint64_t getEfuseMac() { return 0x010000AD5151ULL; }  // chip ID 5151AD000001
   [[noreturn]] void restart();
 };
 extern EspClass ESP;

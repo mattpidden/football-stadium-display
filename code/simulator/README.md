@@ -32,6 +32,8 @@ In the **Display** menu at the top of the screen:
 | Save a picture | Saves the window as a PNG |
 | Start again as a new display | Erases the simulator's saved settings and shows first-time setup |
 
+It also reports to Firestore like a real display, with the chip ID `5151AD000001`.
+
 ## What it can't tell you
 
 - **Speed and memory.** A Mac is far faster and has far more memory. Slow drawing, slow downloads and running out of memory only show on a real board.

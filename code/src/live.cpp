@@ -1,4 +1,5 @@
 #include "live.h"
+#include "kickoff.h"
 
 #include <deque>
 
@@ -210,6 +211,16 @@ String stoppageReason(const LiveData& d, uint16_t& shadow) {
   return "";
 }
 
+// While play is stopped there's room for the betting line, and who's covering
+// it: "HOU +3.5 COVERING  -  O/U 40.5".
+String againstTheLine(const LiveData& d) {
+  odds::Standing st = odds::standing(d.odds, d.away.abbr, d.away.score, d.home.abbr, d.home.score);
+  String s = d.odds.line;
+  if (s.length() && st.points > 0 && st.side) s = st.team + " COVERING";
+  if (d.odds.total > 0) s += (s.length() ? "  -  O/U " : "O/U ") + odds::points(d.odds.total);
+  return s;
+}
+
 void drawSituation(TFT_eSPI& tft, const LiveData& d) {
   tft.fillRect(0, 165, SCREEN_W, 101, col::bg);  // to y 265
   if (d.state != "in") return;
@@ -220,8 +231,10 @@ void drawSituation(TFT_eSPI& tft, const LiveData& d) {
     // No down & distance: the reason play has stopped, big.
     if (reason.length()) {
       bool flag = reason == "FLAG ON THE PLAY";
-      fx::bigText(tft, reason, SCREEN_W / 2, 206, SCREEN_W - 30, flag ? reasonShadow : TFT_WHITE,
+      String line = againstTheLine(d);
+      fx::bigText(tft, reason, SCREEN_W / 2, line.length() ? 198 : 206, SCREEN_W - 30, flag ? reasonShadow : TFT_WHITE,
                   3, flag ? TFT_BLACK : reasonShadow);
+      if (line.length()) drawCentered(tft, fitText(tft, line, 460, 4), 253, 4, col::muted, col::bg);
     }
     return;
   }
@@ -332,7 +345,8 @@ void drawLiveScreen(TFT_eSPI& tft, const LiveData& d, bool full) {
   if ((s = headerCenter(d) + d.state) != memo.center) { drawHeaderCenter(tft, d); memo.center = s; }
   if ((s = teamSig(d, d.away)) != memo.away) { drawTeamBlock(tft, d, false); memo.away = s; }
   if ((s = teamSig(d, d.home)) != memo.home) { drawTeamBlock(tft, d, true); memo.home = s; }
-  s = d.downDist + d.redZone + d.state + d.statusName + d.possession + d.hasSit + d.period + d.lastPlayId;
+  s = d.downDist + d.redZone + d.state + d.statusName + d.possession + d.hasSit + d.period + d.lastPlayId +
+      d.away.score + "-" + d.home.score + d.odds.any();
   if (s != memo.sit) { drawSituation(tft, d); memo.sit = s; }
   if ((s = String((int)(d.homeWinPct * 100)) + d.state) != memo.wp) { drawWinProb(tft, d); memo.wp = s; }
   if ((s = d.lastPlayText) != memo.play) { drawLastPlay(tft, d); memo.play = s; }
@@ -413,6 +427,30 @@ void leadersPage(TFT_eSPI& tft, const LiveData& d) {
   }
 }
 
+// Under the quarter scores: who's covering, and the points against the total.
+void bettingStrip(TFT_eSPI& tft, const LiveData& d) {
+  if (!d.odds.any()) return;
+  const bool over = d.state == "post";
+  odds::Standing st = odds::standing(d.odds, d.away.abbr, d.away.score, d.home.abbr, d.home.score);
+  auto box = [&](int x, const String& label, const String& value) {
+    tft.fillRoundRect(x, 252, 222, 46, 8, col::card);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(col::muted, col::card);
+    tft.drawString(label, x + 111, 263, 2);
+    tft.setTextColor(col::gold, col::card);
+    tft.drawString(fitText(tft, value, 210, 4), x + 111, 284, 4);
+  };
+  if (d.odds.line.length())
+    box(12, st.side ? (over ? "COVERED THE SPREAD" : "COVERING THE SPREAD") : "THE SPREAD",
+        st.side ? st.team : String(over ? "Push" : "Dead level"));
+  if (d.odds.total > 0) {
+    String v = String(st.points) + " points";
+    if (over) v += st.points > d.odds.total ? ": OVER" : st.points < d.odds.total ? ": UNDER" : ": push";
+    else if (st.points > d.odds.total) v += ": OVER";  // already
+    box(246, "OVER/UNDER " + odds::points(d.odds.total), v);
+  }
+}
+
 void quartersPage(TFT_eSPI& tft, const LiveData& d) {
   int nq = max(4, (int)max(d.away.lines.size(), d.home.lines.size()));
   const int x0 = 130, cw = min(60, 280 / (nq + 1));
@@ -437,6 +475,7 @@ void quartersPage(TFT_eSPI& tft, const LiveData& d) {
     tft.setTextColor(col::gold, col::card);
     tft.drawString(String(t.score), x0 + nq * cw + cw / 2, ry + 1, 4);
   }
+  bettingStrip(tft, d);
 }
 
 }  // namespace
@@ -508,10 +547,13 @@ void drawRoundupPage(TFT_eSPI& tft, const LiveData& d, const std::vector<StatLin
       String name = w.name;
       name.toUpperCase();
       name += name.endsWith("S") ? " WIN!" : " WINS!";
-      fx::bigText(tft, name, SCREEN_W / 2, 212, 420, fx::vivid(w), 3, TFT_BLACK, 1);
+      fx::bigText(tft, name, SCREEN_W / 2, 212, 420, fx::brighten(fx::vivid(w)), 3, TFT_BLACK, 1);
     }
     if (winnerLore && winnerLore->winLine && !tie) {
       drawCentered(tft, fitText(tft, winnerLore->winLine, 420, 4), 252, 4, col::gold, col::bg);
+    } else {
+      String v = odds::verdict(d.odds, d.away.score, d.home.score);
+      if (v.length()) drawCentered(tft, fitText(tft, v, 420, 4), 252, 4, col::gold, col::bg);
     }
     String where = d.venue + (d.city.length() ? ", " + d.city : "");
     drawCentered(tft, fitText(tft, where, 400, 2), 278, 2, col::muted, col::bg);
@@ -566,6 +608,9 @@ std::vector<TimeoutPlay> timeoutsSeen;
 bool timeoutsLoaded = false;
 bool espnTimeoutsLive = false;
 
+Odds line;  // the betting line at kickoff, which doesn't change
+int lineTries = 0;  // left
+
 // ESPN logs the two-minute warning as "Timeout <team>, clock 02:00".
 bool isTwoMinuteWarning(const String& text, int period) {
   if (period != 2 && period != 4) return false;
@@ -610,6 +655,12 @@ void fixTimeouts(LiveData& d) {
       used += x.teamId == t->id && halfOf(x.period) == half && !isTwoMinuteWarning(x.text, x.period);
     t->timeouts = min(t->timeouts, max(0, 3 - used));
   }
+}
+
+// Keeps the last 16 games, so the list doesn't grow all season.
+void remember(std::vector<String>& v, const String& s) {
+  if (v.size() >= 16) v.erase(v.begin());
+  v.push_back(s);
 }
 
 bool contains(const std::vector<String>& v, const String& s) {
@@ -930,8 +981,11 @@ void poll() {
 // `late` = it sat in the queue much longer than the delay (e.g. while
 // Settings was open): show it, but don't replay old animations.
 void process(TFT_eSPI& tft, const LiveData& in, uint32_t at, bool late) {
+  if (kickoff::showing(eventId) && kickoff::stillWaiting(in)) return;  // e.g. a delay: the cards stay up
   LiveData d = in;
   fixTimeouts(d);
+  if (lineTries > 0) lineTries = fetchOdds(d.league, d.eventId, line) ? 0 : lineTries - 1;
+  d.odds = line;
   // Only compare against a recent update, so returning from Settings doesn't
   // replay old scores.
   bool consecutive = haveCur && !late && at - lastOkPoll < 60000;
@@ -942,11 +996,17 @@ void process(TFT_eSPI& tft, const LiveData& in, uint32_t at, bool late) {
   lastOkPoll = at;
 
   if (!contains(welcomed, eventId)) {
-    welcomed.push_back(eventId);
+    remember(welcomed, eventId);
     if (d.state == "in" && d.period == 1 && clockSecs(d.clock) >= 12 * 60) {
-      fx::welcome(tft, d, loreFor(d, true));  // home team's kickoff line, e.g. "GO COOGS!"
+      // With the home team's kickoff line, e.g. "GO COOGS!"
+      if (kickoff::opened(eventId)) fx::kickoff(tft, d, loreFor(d, true));  // already welcomed
+      else fx::welcome(tft, d, loreFor(d, true));
       needsFull = true;
     }
+  }
+  if (kickoff::showing(eventId)) {  // the wait is over
+    kickoff::finish();
+    needsFull = true;
   }
 
   if (d.state == "post") {
@@ -991,6 +1051,7 @@ void processDue(TFT_eSPI& tft) {
 }
 
 void showWaiting(TFT_eSPI& tft) {
+  if (kickoff::showing(eventId)) return;  // its cards stay up until there's something to show
   showLoading(tft, "Heading to the stadium",
               delaySecs ? "Syncing with your TV (" + String(delaySecs) + " s delay)"
                         : String("Loading the live game"));
@@ -1016,6 +1077,8 @@ void begin(const Favs& favs, const Game& g) {
   espnTimeoutsLive = false;
   earlyTdPlay = "", earlyTdBase = -1;
   timeoutsLoaded = false;
+  line = Odds();
+  lineTries = 3;
   Serial.printf("[live] following %s (%s)\n", eventId.c_str(), league.c_str());
 }
 
@@ -1032,17 +1095,20 @@ void redraw(TFT_eSPI& tft) {
   delaySecs = loadTvDelay();  // may have been changed in Settings
   needsFull = true;
   if (haveCur) drawCurrent(tft);
+  else if (kickoff::showing(eventId)) kickoff::redraw(tft);
   else showWaiting(tft);
 }
 
 Result tick(TFT_eSPI& tft) {
   TouchPoint p;
-  if (touchTapped(p)) {
+  if (!haveCur && kickoff::showing(eventId)) {
+    if (kickoff::tick(tft, false) == kickoff::Tap::Settings) return Result::OpenSettings;
+  } else if (touchTapped(p)) {
     if (GEAR_TAP.contains(p.x, p.y) || (screen == Screen::Final && page % ROUNDUP_PAGES == 0 &&
                                     p.x >= 400 && p.y < 70))
       return Result::OpenSettings;
     if (screen == Screen::Final && CLOSE.contains(p.x, p.y)) {  // leave the roundup early
-      done.push_back(eventId);
+      remember(done, eventId);
       isActive = false;
       return Result::Ended;
     }
@@ -1053,7 +1119,7 @@ Result tick(TFT_eSPI& tft) {
     }
   }
   if (screen == Screen::Final && millis() - finalAt >= FINAL_HOLD_MS) {
-    done.push_back(eventId);
+    remember(done, eventId);
     isActive = false;
     return Result::Ended;
   }

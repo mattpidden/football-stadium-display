@@ -27,6 +27,7 @@ enum class Fx : uint8_t {
   Pulse,     // flash of a fading to b over `period` ms
   Towers,    // floodlights: 12 banks of a switch on, one every `period` ms
   Fingers,   // four blocks of a light one at a time (every `period` ms), over dim b
+  Anthem,    // broad red, white and blue bands drifting slowly round
   Calendar,  // off-season: one LED per day to go (period = days), today's pulsing
 };
 
@@ -93,6 +94,7 @@ enum class FieldFx : uint8_t {
   Flood,      // bright white, settling to game brightness over `period` ms
   RunOut,     // away colour from the 0 end, home from the 120 end, meeting at midfield
   Blink,      // a / b every `period` ms
+  Anthem,     // red, white and blue bands drifting slowly round the field
   // The other team scored: noticed, not celebrated. With period = 1, its drive
   // is replayed in colour a toward the end zone (dir); then that end zone
   // pulses gently a few times. Ends by itself after about 4 s.

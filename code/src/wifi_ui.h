@@ -9,6 +9,8 @@ void connectBlocking(TFT_eSPI& tft);
 // to a network. With allowBack, a Back button returns false (reconnecting to
 // the saved network if needed).
 bool runPicker(TFT_eSPI& tft, bool allowBack = false);
+// The on-screen keyboard, for any short text. False if they tapped Cancel.
+bool editText(TFT_eSPI& tft, const String& title, const char* placeholder, size_t maxLen, String& text);
 // Deletes the saved SSID + password from flash.
 void forget();
 // Call often: if Wi-Fi has been down for a while, asks it to reconnect (the

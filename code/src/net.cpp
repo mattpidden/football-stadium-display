@@ -96,6 +96,34 @@ bool fetchJson(const String& url, JsonDocument& doc, const JsonDocument& filter)
   return fetchOnce(url, doc, filter, retry);
 }
 
+int requestJson(const char* method, const String& url, const char* rootCas, const String& bearer,
+                const char* contentType, const String& body, JsonDocument& doc, const JsonDocument& filter) {
+  OneAtATime turn;
+  if (WiFi.status() != WL_CONNECTED) return -1;
+  WiFiClientSecure client;
+  HTTPClient http;
+  configure(client, http);
+  client.setCACert(rootCas);  // replaces configure()'s setInsecure
+  http.useHTTP10(true);
+  if (!http.begin(client, url)) return -1;
+  if (bearer.length()) http.addHeader("Authorization", "Bearer " + bearer);
+  if (body.length()) http.addHeader("Content-Type", contentType);
+  uint32_t t0 = millis();
+  int code = http.sendRequest(method, body);
+  if (code > 0) {
+    ReadBufferingStream stream(http.getStream(), 512);
+    DeserializationError err = deserializeJson(doc, stream, DeserializationOption::Filter(filter),
+                                               DeserializationOption::NestingLimit(24));
+    if (err && code == HTTP_CODE_OK) code = -2;
+  }
+  http.end();
+  // Without what's after the "?": it can hold a key.
+  int q = url.indexOf('?');
+  Serial.printf("[net] %s %s -> %d, %lu ms, heap %u\n", method, (q < 0 ? url : url.substring(0, q)).c_str(), code,
+                millis() - t0, ESP.getFreeHeap());
+  return code;
+}
+
 uint8_t* fetchBytes(const String& url, size_t& len, size_t maxLen, int& httpCode) {
   BusyScope spinner;
   httpCode = -1;

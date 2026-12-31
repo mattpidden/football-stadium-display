@@ -362,6 +362,9 @@ int simStat(const char* path, struct stat* st) {
   if (strncmp(path, ROOT, strlen(ROOT)) == 0) path += strlen(ROOT);
   return stat((filesDir() + path).c_str(), st);
 }
+int simUtime(const char* path, const struct utimbuf* t) {
+  return (utime)((filesDir() + (path + strlen("/littlefs"))).c_str(), t);
+}
 namespace fs {
 bool LittleFSFS::begin(bool) { return true; }
 bool LittleFSFS::mkdir(const String& p) { std::error_code e; return stdfs::create_directories(real(p), e); }
@@ -376,8 +379,8 @@ size_t LittleFSFS::usedBytes() {
   size_t n = 0;
   std::error_code e;
   for (auto& f : stdfs::recursive_directory_iterator(filesDir(), e))
-    if (f.is_regular_file(e)) n += f.file_size(e);
-  return n;
+    if (f.is_regular_file(e)) n += (f.file_size(e) + 4095) / 4096 * 4096;  // whole flash blocks
+  return n + 4 * 4096;                           // and the folders
 }
 File LittleFSFS::open(const String& p, const char* mode) {
   File f;

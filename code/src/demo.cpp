@@ -4,6 +4,8 @@
 #include "leds.h"
 #include "fx.h"
 #include "live.h"
+#include "dashboard.h"
+#include "kickoff.h"
 #include "logos.h"
 #include "pregame.h"
 #include "teams.h"
@@ -21,6 +23,7 @@ const char* const SCENES[] = {
     "Game day: MIA",   "Coogs TD + paws",  "Game day: Coogs",
     "Game day: Texans", "Texans: TD/sack/win", "Other banners",
     "Loading screens", "Turnover on downs", "Colours + stoppages",
+    "Road trip map",   "National anthem",   "Whole kickoff show",
 };
 
 const teams::Lore* miamiLore() { return teams::find("college-football", "2390"); }
@@ -70,6 +73,9 @@ LiveData mockGame() {
   d.leaders[1] = {"RUSHING", "J. Williams", "12 CAR, 71 YDS", "2641"};
   d.leaders[2] = {"RECEIVING", "M. Toney", "6 REC, 88 YDS, 1 TD", "2390"};
   d.leaderCount = 3;
+
+  d.odds.line = "MIA -3.5", d.odds.homeSpread = -3.5, d.odds.total = 47.5;
+  d.odds.homeMl = -170, d.odds.awayMl = 142;
   return d;
 }
 
@@ -94,6 +100,7 @@ LiveData mockCoogs() {
   setTeam(d.home, "248", "HOU", "Houston", "https://a.espncdn.com/i/teamlogos/ncaa/500/248.png",
           "c8102e", "ffffff");
   d.home.rank = 0, d.home.record = "8-4";
+  d.odds.line = "HOU -3.5";
   d.home.score = 21, d.away.score = 10;
   d.possession = "248";
   d.lastPlayType = "Passing Touchdown";
@@ -114,6 +121,7 @@ LiveData mockTexans() {
           "021018", "eb0028");
   d.away.rank = d.home.rank = 0;
   d.away.record = "8-7", d.home.record = "10-5";
+  d.odds.line = "HOU -3.5";
   d.leaderCount = 0;
   return d;
 }
@@ -211,8 +219,18 @@ void drive(TFT_eSPI& tft, LiveData d, const char* possession,
   }
 }
 
+// A real game for the kickoff show: the first favourite's next one that's set,
+// else a bowl game.
+Game showGame() {
+  for (const FavGame& f : dashboardFavGames())
+    if (f.game.state != "post" && f.game.home.logo.length()) return f.game;
+  Game g;
+  g.eventId = "401874431", g.league = "college-football";  // Baylor v Missouri, Texas Bowl
+  return g;
+}
+
 Rect sceneRect(int i) {
-  return {(int16_t)(12 + (i % 3) * 156), (int16_t)(46 + (i / 3) * 34), 146, 30};
+  return {(int16_t)(12 + (i % 3) * 156), (int16_t)(47 + (i / 3) * 30), 146, 27};
 }
 
 }  // namespace
@@ -243,8 +261,16 @@ void runPreviewScene(TFT_eSPI& tft, int scene) {
     }
     return;
   }
-  LiveData d = mockGame();
   showLoading(tft, "Warming up", "Loading the preview");
+  if (scene == 25) {
+    fx::anthem(tft);
+    return;
+  }
+  if (scene == 24 || scene == 26) {
+    kickoff::preview(tft, showGame(), scene == 24);
+    return;
+  }
+  LiveData d = mockGame();
   ensureLogos(d);
 
   switch (scene) {

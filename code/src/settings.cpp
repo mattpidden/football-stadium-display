@@ -6,6 +6,7 @@
 
 #include <WiFi.h>
 
+#include "cloud.h"
 #include "demo.h"
 #include "fieldcal.h"
 #include "logos.h"
@@ -200,8 +201,9 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
   const Favs before = favs;
   bool logosCleared = false;
   auto cell = [](int i) {
-    return Rect{(int16_t)(12 + (i % 2) * 234), (int16_t)(52 + (i / 2) * 66), 222, 58};
+    return Rect{(int16_t)(12 + (i % 2) * 234), (int16_t)(104 + (i / 2) * 53), 222, 46};
   };
+  const Rect bName{12, 51, 456, 46};
   const Rect bTeams = cell(0), bGames = cell(1), bWifi = cell(2), bTz = cell(3);
   const Rect bDelay = cell(4), bNight = cell(5), bUpdate = cell(6), bDev = cell(7);
 
@@ -213,6 +215,14 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
     tft.drawString(WiFi.isConnected() ? WiFi.SSID() + "  " + WiFi.localIP().toString()
                                       : String("Wi-Fi not connected"),
                    SCREEN_W - 12, 23, 2);
+    // This display's name (also shown online) and its chip ID.
+    tft.fillRoundRect(bName.x, bName.y, bName.w, bName.h, 8, col::panelHi);
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(col::muted, col::panelHi);
+    tft.drawString("ID " + cloud::chipId(), bName.x + bName.w - 12, bName.y + 24, 2);
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(col::text, col::panelHi);
+    tft.drawString(fitText(tft, "Name: " + cloud::name(), 310, 4), bName.x + 14, bName.y + 24, 4);
     drawButton(tft, bTeams, "Change teams", col::accent, col::text, 4);
     String games = "Add game";
     if (!picks::all().empty()) games += " (" + String(picks::all().size()) + ")";
@@ -228,7 +238,10 @@ bool runSettings(TFT_eSPI& tft, Favs& favs) {
 
     TouchPoint p = waitTap();
     if (BACK_TAP.contains(p.x, p.y)) return logosCleared || !sameFavs(before, favs);
-    if (bTeams.contains(p.x, p.y)) runFavouritePicker(tft, favs, true);
+    if (bName.contains(p.x, p.y)) {
+      String n = cloud::name();
+      if (wifiui::editText(tft, "Name this display", "Name", cloud::MAX_NAME, n)) cloud::setName(n);
+    } else if (bTeams.contains(p.x, p.y)) runFavouritePicker(tft, favs, true);
     else if (bGames.contains(p.x, p.y)) {
       gamepick::run(tft);
       return logosCleared || !sameFavs(before, favs);  // Done goes to the home page

@@ -10,7 +10,7 @@
 // itself once it's over.
 namespace picks {
 
-constexpr int MAX_PICKS = 6;
+constexpr int MAX_PICKS = 10;
 
 struct Entry {
   // Saved
@@ -40,6 +40,8 @@ int indexOf(const String& eventId);
 bool add(const Game& g, bool aboveFavs, int at);
 // byUser: the person removed it (rather than it ending by itself).
 void remove(int i, bool byUser = true);
+// A whole new list, in order (changed online).
+void replace(const std::vector<Entry>& list);
 // Event ids removed by the person since the last call (so the live view can
 // stop following one of them).
 std::vector<String> takeRemoved();

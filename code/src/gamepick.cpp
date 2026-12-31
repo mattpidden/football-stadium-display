@@ -394,6 +394,15 @@ void run(TFT_eSPI& tft) {
       tft.setTextColor(g.state == "in" ? col::live : col::gold, fill);
       tft.drawString(status, r.x + r.w - 10, r.y + r.h / 2 + 1, 2);
       int statusX = r.x + r.w - 10 - tft.textWidth(status, 2) - 10;
+      if (g.state == "pre" && g.odds.line.length()) {  // the spread, in a column of its own
+        int right = min(statusX, r.x + r.w - 84);
+        int w = tft.textWidth(g.odds.line, 2);
+        if (right - w - after > 0) {
+          tft.setTextColor(col::text, fill);
+          tft.drawString(g.odds.line, right, r.y + r.h / 2 + 1, 2);
+          statusX = right - max(w, 66) - 10;
+        }
+      }
       String note = owner.length() ? owner + " game" : g.label.length() ? g.label : g.tv;
       if (statusX - after > 30 && note.length()) {
         tft.setTextDatum(ML_DATUM);
