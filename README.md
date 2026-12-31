@@ -61,7 +61,7 @@ I took this from a blank page to a finished object, which meant working across f
 | --- | --- | --- |
 | **Embedded software** | Wrote the C++ firmware for the ESP32: a touchscreen interface, live data over Wi-Fi, and a separate FreeRTOS task that runs the lights at about 60 fps. Updates install over the air, are checked with SHA-256, and roll back by themselves if they fail. | [`code/src`](code/src), [`ota.cpp`](code/src/ota.cpp), [`leds.cpp`](code/src/leds.cpp) |
 | **Electrical** | Chose the parts and wired two addressable LED strips and the display to one 5 V supply, with a capacitor on the LED power and a resistor on each data line. The firmware caps the LEDs at 3 A. | [Wiring](#wiring), [`ledtest`](code/src/ledtest) |
-| **Mechanical** | Modelled the whole assembly in Fusion 360. The base and case are split into three printed parts each and lined up with dowels, and the aluminium and acrylic are drawn as flat parts for cutting. | [`cad`](cad), [Assembly guide](docs/assembly-guide.md) |
+| **Mechanical** | Modelled the whole assembly in Fusion 360. The base and case are split into three printed parts each and lined up with dowels, and the aluminium and acrylic are drawn as flat parts for cutting. | [`hardware`](hardware/README.md), [Assembly guide](docs/assembly-guide.md) |
 | **Product design** | Designed the look, the screens and the light animations, plus stencils for painting the field. It sets up on its own screen, needs no app, and can delay itself to match your TV. | [Features](#features), [Owner's guide](docs/print/user-manual.pdf) |
 
 The interesting problems were where these meet:
@@ -108,13 +108,13 @@ The interesting problems were where these meet:
 
 | Part | Used for |
 | --- | --- |
-| White PETG printer filament | The 3D-printed base (`cad/base.3mf`) and the paint stencils (`cad/stencils.3mf`) |
+| White PETG printer filament | The 3D-printed base and case (`hardware/v1/base-and-case.3mf`) and the paint stencils (`hardware/shared/stencils.3mf`) |
 | Yellow PETG printer filament | The yellow printed parts |
 | White spray paint | Field lines and numbers |
 | Spray paint in an end-zone colour | End zones |
 | Two-part clear 5-minute epoxy | Gluing the build together |
 
-The aluminium and clear acrylic parts are cut by [SendCutSend](https://sendcutsend.com/) from the drawings in `cad/drawings/`.
+The aluminium and clear acrylic parts are cut by [SendCutSend](https://sendcutsend.com/) from the drawings in `hardware/v1/cut-parts/`.
 
 ### Where I bought them
 
@@ -144,14 +144,21 @@ The [assembly guide](docs/assembly-guide.md) goes through the build step by step
 
 The field strip starts in the top-right corner of the field and runs clockwise. The firmware limits the LEDs to 3 A at 5 V. Power everything from a 5 V, 10 A power block.
 
-## CAD files
+## Hardware files
+
+This page and the assembly guide describe **v1**, the version in the photos. **v2** swaps the LED strip and loose wiring around the field for one circuit board. It hasn't been built yet. See [`hardware`](hardware/README.md) for what's different.
 
 | File | What it is |
 | --- | --- |
-| `cad/footballstadiumdisplay.step` | Full model of the stadium |
-| `cad/base.3mf` | Base, ready to print |
-| `cad/stencils.3mf` | Stencils for painting the field |
-| `cad/drawings/*.dxf` | Flat parts for cutting: aluminium edges, sides and top, the acrylic lid, and the stands |
+| `hardware/v1/base-and-case.3mf` | v1 base and case, ready to print |
+| `hardware/v1/step/`, `hardware/v2/step/` | Base and case pieces as STEP files |
+| `hardware/v1/full-model.step`, `hardware/v2/full-model.step` | Full model of the stadium |
+| `hardware/v2/base-and-case.3mf` | v2 base and case, ready to print |
+| `hardware/v2/light-board/` | v2 circuit board, with its order files |
+| `hardware/v2/turf-print/` | Artwork for printed turf |
+| `hardware/shared/step/` | Goalposts, dowels, desk brackets and stencils as STEP files |
+| `hardware/shared/stencils.3mf` | Stencils for painting the field |
+| `hardware/v1/cut-parts/`, `hardware/v2/cut-parts/` | DXF drawings of the flat parts for cutting: aluminium edges, sides and top, the acrylic lid, and the stands |
 
 ## Software
 

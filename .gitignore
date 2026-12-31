@@ -12,3 +12,6 @@ __pycache__/
 
 # Full-size original photos and video (these contain GPS location)
 docs/images/originals/
+
+# Waitlist website: kept on this computer only for now
+/website/

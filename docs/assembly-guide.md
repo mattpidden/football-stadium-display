@@ -12,7 +12,7 @@ How to put the stadium together, from printed parts to a finished display. The p
 
 ### Printed parts
 
-`cad/base.3mf` is set up for a Bambu Lab P1S in PETG, with 0.2 mm layers and no supports.
+`hardware/v1/base-and-case.3mf` is set up for a Bambu Lab P1S in PETG, with 0.2 mm layers and no supports.
 
 | Plate | What it prints | Copies needed |
 | --- | --- | --- |
@@ -27,11 +27,11 @@ How to put the stadium together, from printed parts to a finished display. The p
 | 9 | Case, right-hand part | 1 |
 | 10 | 2 desk brackets | 1 |
 
-`cad/stencils.3mf` has the yard-line stencil on plate 1, and the end-zone and text stencils on plate 2.
+`hardware/shared/stencils.3mf` has the yard-line stencil on plate 1, and the end-zone and text stencils on plate 2.
 
 ### Cut parts
 
-Cut these from the files in `cad/drawings/`. The metal is 1 mm thick and the acrylic is 3 mm.
+Cut these from the files in `hardware/v1/cut-parts/`. The metal is 1 mm thick and the acrylic is 3 mm.
 
 | File | Part | Quantity |
 | --- | --- | --- |
