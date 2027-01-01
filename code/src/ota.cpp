@@ -35,20 +35,30 @@ constexpr uint32_t GITHUB_RETRY_MS = 10 * 60000;
 // And it has to have run this long, so that everything has had a go (the first
 // Firestore check is 15 s in). A crash before then brings the old version back.
 constexpr uint32_t PROVE_MS = 3 * 60000;
-// Update timing: check GitHub once a day (any time: a check is invisible),
-// then install at the first quiet moment overnight. If the nights aren't
+// Update timing: check GitHub as the night begins and every hour through it, so
+// an update installs the night it's published, at the first quiet moment. Also
+// check soon after starting, and at least once a day. If the nights aren't
 // quiet (e.g. outside the US, where games are on at night), install at the
 // first quiet moment once the update has waited a day.
 constexpr uint32_t FIRST_CHECK_MS = 15 * 60000UL;   // after boot
 constexpr uint32_t CHECK_EVERY_MS = 24 * 3600000UL;
+constexpr uint32_t NIGHT_CHECK_MS = 3600000UL;
 constexpr uint32_t RETRY_CHECK_MS = 3600000UL;      // GitHub unreachable
 constexpr uint32_t WAIT_FOR_NIGHT_MS = 24 * 3600000UL;
 constexpr uint32_t RETRY_INSTALL_MS = 6 * 3600000UL;  // after a failed install
 constexpr int NIGHT_FROM = 1, NIGHT_TO = 6;           // local hours [1, 6)
-uint32_t nextCheckAt = FIRST_CHECK_MS;
+uint32_t nextCheckAt = FIRST_CHECK_MS, checkedAt = 0;
 bool havePending = false;
 Release pending;
 uint32_t pendingSince = 0, nextInstallAt = 0;
+
+bool isNight() {
+  if (!timeIsSet()) return false;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  return lt.tm_hour >= NIGHT_FROM && lt.tm_hour < NIGHT_TO;
+}
 
 bool pendingVerify() {
   esp_ota_img_states_t st;
@@ -315,7 +325,12 @@ bool tick(TFT_eSPI& tft, bool quiet) {
     latest();
     confirmIfProven();
   }
-  if ((int32_t)(ms - nextCheckAt) >= 0) {
+  // Not straight after starting, even at night: if a new version had to be
+  // undone, that leaves a while before it's tried again.
+  const bool night = isNight();
+  if ((int32_t)(ms - nextCheckAt) >= 0 ||
+      (night && quiet && ms >= FIRST_CHECK_MS && ms - checkedAt >= NIGHT_CHECK_MS)) {
+    checkedAt = ms;
     Release r = latest();
     nextCheckAt = ms + (r.ok ? CHECK_EVERY_MS : RETRY_CHECK_MS);
     if (r.newer() && (!havePending || r.version != pending.version)) {
@@ -326,10 +341,6 @@ bool tick(TFT_eSPI& tft, bool quiet) {
     }
   }
   if (!havePending || !quiet || !timeIsSet() || (int32_t)(ms - nextInstallAt) < 0) return false;
-  time_t now = time(nullptr);
-  struct tm lt;
-  localtime_r(&now, &lt);
-  bool night = lt.tm_hour >= NIGHT_FROM && lt.tm_hour < NIGHT_TO;
   if (!night && ms - pendingSince < WAIT_FOR_NIGHT_MS) return false;
   String error;
   install(tft, pending, error);  // restarts if it worked

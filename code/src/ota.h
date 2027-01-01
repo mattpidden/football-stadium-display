@@ -45,7 +45,8 @@ Release latest();
 // keeps running the current version) if anything goes wrong; `error` says why.
 bool install(TFT_eSPI& tft, const Release& r, String& error);
 
-// Call from the main loop. Checks GitHub once a day; a newer version is
+// Call from the main loop. Checks GitHub every hour overnight, soon after
+// starting, and at least once a day; a newer version is
 // installed at the first quiet moment (`quiet`: no game on or coming up soon)
 // between 1 and 6 am local, or, if the nights stay busy, at the first quiet
 // moment once it has waited a day.

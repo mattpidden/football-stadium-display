@@ -241,7 +241,7 @@ It also reports its version, chip ID, when it was last online and its free pictu
 
 ## Updates
 
-The display checks this repo's latest GitHub release once a day. It installs a new version at the first quiet moment overnight (1 to 6 am local time), when nothing it's showing is on or kicks off in the next 3 hours. If the nights are busy, for example outside the US where games are on overnight, it installs at the first quiet moment once the update has waited a day. You can also check by hand in **Settings → Software update**.
+The display checks this repo's latest GitHub release every hour overnight, 15 minutes after it's plugged in, and at least once a day. It installs a new version at the first quiet moment overnight (1 to 6 am local time), when nothing it's showing is on or kicks off in the next 3 hours. If the nights are busy, for example outside the US where games are on overnight, it installs at the first quiet moment once the update has waited a day. You can also check by hand in **Settings → Software update**.
 
 The update is downloaded securely from GitHub and checked against GitHub's SHA-256 checksum for the file. If the new version doesn't keep running, the display goes back to the previous one by itself.
 
